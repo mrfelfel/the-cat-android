@@ -248,7 +248,7 @@ public class LegendSignatureView extends FrameLayout {
                     formatterTON.setGroupingUsed(false);
                 }
                 formatterTON.setMaximumFractionDigits(v > 1_000_000_000 ? 2 : 6);
-                return ChannelMonetizationLayout.replaceTON("TON " + formatterTON.format(v / 1_000_000_000.), textView.getPaint(), .82f, false);
+                return ChannelMonetizationLayout.replaceTON("Moto " + formatterTON.format(v / 1_000_000_000.), textView.getPaint(), .82f, false);
             } else {
                 return "≈" + BillingController.getInstance().formatCurrency((long) (v / k), "USD");
             }

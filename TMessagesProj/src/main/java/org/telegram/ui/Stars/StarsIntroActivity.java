@@ -1556,7 +1556,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
             drawable.setBounds(0, 0, dp(21), dp(21));
             star.setSpan(new ImageSpan(drawable), 0, star.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
-            ton = new SpannableString("TON");
+            ton = new SpannableString("Moto");
             drawable = context.getResources().getDrawable(R.drawable.mini_gram_72).mutate();
             ColoredImageSpan span = new ColoredImageSpan(drawable);
             span.setSize(dp(18));
@@ -3318,7 +3318,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         } else {
             ssb = (SpannableStringBuilder) cs;
         }
-        final String symbol = ton ? "TON" : "⭐";
+        final String symbol = ton ? "Moto" : "⭐";
         SpannableString spacedStar = new SpannableString(symbol + " ");
         ColoredImageSpan span;
         if (cache != null && cache[0] != null) {
@@ -3438,7 +3438,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         } else {
             ssb = (SpannableStringBuilder) cs;
         }
-        final String symbol = ton ? "TON" : "⭐";
+        final String symbol = ton ? "Moto" : "⭐";
         final int resId = ton ? R.drawable.mini_gram_72 : R.drawable.star_small_inner;
         SpannableString spacedStar = new SpannableString(symbol + " ");
         ColoredImageSpan span;

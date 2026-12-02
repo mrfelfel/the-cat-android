@@ -113,7 +113,7 @@ public class ChartData {
 
     public int getFormatter(String value) {
         if (TextUtils.isEmpty(value)) return 0;
-        if (value.contains("TON")) return FORMATTER_TON;
+        if (value.contains("Moto")) return FORMATTER_TON;
         if (value.contains(StarsController.currency)) return FORMATTER_XTR;
         return 0;
     }

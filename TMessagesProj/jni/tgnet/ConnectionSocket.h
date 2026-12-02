@@ -19,6 +19,8 @@ class ByteStream;
 class EventObject;
 class ByteArray;
 
+class CatTransport;
+
 class ConnectionSocket {
 
 public:
@@ -86,6 +88,11 @@ private:
 
     uint8_t proxyAuthState;
 
+    // WS / HTTP long-poll relay transport. Owns its framing state; this
+    // class keeps only the socket and the event-loop hooks so upstream
+    // changes here stay small.
+    CatTransport *catTransport = nullptr;
+
     int32_t checkSocketError(int32_t *error);
     void closeSocket(int32_t reason, int32_t error);
     void openConnectionInternal(bool ipv6);
@@ -94,6 +101,7 @@ private:
     friend class EventObject;
     friend class ConnectionsManager;
     friend class Connection;
+    friend class CatTransport;
 };
 
 #endif

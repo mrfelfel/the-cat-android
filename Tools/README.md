@@ -55,3 +55,48 @@ Version selection matches `segno` exactly.
 
 Verified against `gozxing` across all ECC levels, on the published document,
 and after a second re-compression of the shipped file.
+
+## ApkServerInspector.html
+
+Opens an APK and pulls out the RSA public key(s), the server host and its port(s).
+Everything runs in the page — the file is read with the File API and never leaves
+the machine, and nothing is loaded from a CDN. `apk-server-inspect.mjs` is the same
+core on the command line:
+
+```bash
+node tools/apk-server-inspect.mjs dist/TheCat-*-ARM-ZeroHub.apk
+node tools/apk-server-inspect.mjs --json some.apk
+node tools/apk-server-inspect.mjs --no-native some.apk
+```
+
+It reads the ZIP itself, then dex string pools and `code_item` instructions —
+no decompiler. Keys come from `BEGIN ... PUBLIC KEY` blocks and from bare base64
+blobs in dex strings, assets and (optionally) `lib*.so`; each is ASN.1-parsed so
+the reported bits and exponent are the real ones. The fingerprint is Telegram's,
+not a generic digest: TL `bytes(n)` then `bytes(e)` (length header *and* payload
+padded to 4 bytes, as `NativeByteBuffer::writeByteArray` does), SHA-1, last 8
+bytes little-endian. On this repo's key that is `0x19a8af0a0c89b11a`, checked
+against an independent `node:crypto` implementation.
+
+Ports are the hard part: `DEFAULT_PORT = 30001` is a compiled `const/16`, not a
+string. The scanner walks each method that references a host string and takes
+literals written into the register that is then stored by `iput` on a field whose
+name contains `port`. A register-exact match is shown bare; anything weaker gets
+a `?`. When two exact constants feed the same field — the dev/prod flavor
+conditional in `TheCatServers.thecatServer()` — both are listed and flagged as
+branch-dependent, because which one runs is a runtime decision.
+
+Keys that only exist inside a shared object are marked: no app code references
+them, and in this app they are the old Telegram keys still compiled into
+`libtgnet`.
+
+What it cannot see: strings built at runtime (split or encrypted key blobs),
+and anything the client fetches later — the official Telegram DC list arrives
+with `help.getConfig`, so it is never in the APK. Hostnames are filtered by a
+real-TLD check so preference keys like `android.intent.extra.email` do not
+masquerade as servers; the rest land in a collapsed list.
+
+Checked on all four `dist/` APKs (standalone, Bazaar, DEV, fat): package,
+version name/code, the 2048-bit key with class `org.telegram.thecat.TheCatServers`,
+host `62.220.127.238` and ports 30001/30098 are recovered in ~1.3 s (ARM,
+without native libs) and ~2 s on the fat APK with native scanning.

@@ -47,8 +47,11 @@ public final class TheCatChannel {
             cached = sanitize(out.toString("UTF-8"));
         } catch (Exception e) {
             // Absent in every build the script has not touched -- that is the
-            // normal case, not an error.
-            FileLog.e(e);
+            // normal case, not an error. It used to go through FileLog.e, which
+            // reports to diagnostics: one FileNotFoundException per un-stamped
+            // install, 2,458 occurrences in a week, for a value that is
+            // correctly "".
+            FileLog.d("TheCatChannel: no " + ASSET + " asset");
         }
         return cached;
     }

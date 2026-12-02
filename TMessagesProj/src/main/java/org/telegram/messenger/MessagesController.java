@@ -2682,6 +2682,43 @@ public class MessagesController extends BaseController implements NotificationCe
         }));
     }
 
+    /** Rebuilds a TL_json* tree as JSON text — used to store appConfig documents whole. */
+    private static String tlJsonToString(TLRPC.JSONValue v) {
+        if (v instanceof TLRPC.TL_jsonString) {
+            return org.json.JSONObject.quote(((TLRPC.TL_jsonString) v).value);
+        }
+        if (v instanceof TLRPC.TL_jsonBool) {
+            return ((TLRPC.TL_jsonBool) v).value ? "true" : "false";
+        }
+        if (v instanceof TLRPC.TL_jsonNumber) {
+            double d = ((TLRPC.TL_jsonNumber) v).value;
+            return d == (long) d ? String.valueOf((long) d) : String.valueOf(d);
+        }
+        if (v instanceof TLRPC.TL_jsonNull) {
+            return "null";
+        }
+        if (v instanceof TLRPC.TL_jsonArray) {
+            StringBuilder sb = new StringBuilder("[");
+            ArrayList<TLRPC.JSONValue> a = ((TLRPC.TL_jsonArray) v).value;
+            for (int i = 0; i < a.size(); i++) {
+                if (i > 0) sb.append(',');
+                sb.append(tlJsonToString(a.get(i)));
+            }
+            return sb.append(']').toString();
+        }
+        if (v instanceof TLRPC.TL_jsonObject) {
+            StringBuilder sb = new StringBuilder("{");
+            ArrayList<TLRPC.TL_jsonObjectValue> a = ((TLRPC.TL_jsonObject) v).value;
+            for (int i = 0; i < a.size(); i++) {
+                TLRPC.TL_jsonObjectValue kv = a.get(i);
+                if (i > 0) sb.append(',');
+                sb.append(org.json.JSONObject.quote(kv.key)).append(':').append(tlJsonToString(kv.value));
+            }
+            return sb.append('}').toString();
+        }
+        return "null";
+    }
+
     private void applyAppConfig(TLRPC.TL_jsonObject object) {
         SharedPreferences.Editor editor = mainPreferences.edit();
         boolean changed = false;
@@ -2917,6 +2954,28 @@ public class MessagesController extends BaseController implements NotificationCe
                             editor.putBoolean("emailSignupEnabled", emailSignupEnabled);
                             changed = true;
                         }
+                    }
+                    break;
+                }
+                case "cat_home_config": {
+                    // The Cat tab's home document. Stored whole as JSON text and
+                    // re-pushed to the page; the page falls back to its bundled
+                    // default while this is absent.
+                    String doc = null;
+                    if (value.value instanceof TLRPC.TL_jsonString) {
+                        doc = ((TLRPC.TL_jsonString) value.value).value;
+                    } else if (value.value instanceof TLRPC.TL_jsonObject) {
+                        doc = tlJsonToString(value.value);
+                    }
+                    String prev = mainPreferences.getString("catHomeConfig", null);
+                    if (doc == null) {
+                        if (prev != null) {
+                            editor.remove("catHomeConfig");
+                            changed = true;
+                        }
+                    } else if (!doc.equals(prev)) {
+                        editor.putString("catHomeConfig", doc);
+                        changed = true;
                     }
                     break;
                 }

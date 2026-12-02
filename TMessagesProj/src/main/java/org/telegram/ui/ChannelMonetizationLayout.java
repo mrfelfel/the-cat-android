@@ -667,7 +667,7 @@ public class ChannelMonetizationLayout extends SizeNotifierFrameLayout implement
             formatter.setGroupingUsed(false);
         }
         formatter.setMaximumFractionDigits(crypto_amount / 1_000_000_000.0 > 1.5 ? 2 : 6);
-        SpannableStringBuilder ssb = new SpannableStringBuilder(replaceTON("TON " + formatter.format(crypto_amount / 1_000_000_000.0), balanceTitle.getPaint(), .9f, true));
+        SpannableStringBuilder ssb = new SpannableStringBuilder(replaceTON("Moto " + formatter.format(crypto_amount / 1_000_000_000.0), balanceTitle.getPaint(), .9f, true));
         int index = TextUtils.indexOf(ssb, ".");
         if (index >= 0) {
             ssb.setSpan(balanceTitleSizeSpan, index, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -900,9 +900,9 @@ public class ChannelMonetizationLayout extends SizeNotifierFrameLayout implement
     private StatisticActivity.ChartViewData revenueChart;
     private StatisticActivity.ChartViewData starsRevenueChart;
     private boolean proceedsAvailable = false;
-    private final ProceedOverview availableValue =      ProceedOverview.as("TON", "XTR", getString(R.string.MonetizationOverviewAvailable));
-    private final ProceedOverview lastWithdrawalValue = ProceedOverview.as("TON", "XTR", getString(R.string.MonetizationOverviewLastWithdrawal));
-    private final ProceedOverview lifetimeValue =       ProceedOverview.as("TON", "XTR", getString(R.string.MonetizationOverviewTotal));
+    private final ProceedOverview availableValue =      ProceedOverview.as("Moto", "XTR", getString(R.string.MonetizationOverviewAvailable));
+    private final ProceedOverview lastWithdrawalValue = ProceedOverview.as("Moto", "XTR", getString(R.string.MonetizationOverviewLastWithdrawal));
+    private final ProceedOverview lifetimeValue =       ProceedOverview.as("Moto", "XTR", getString(R.string.MonetizationOverviewTotal));
 
     private final static int CHECK_SWITCHOFF = 1;
     private final static int BUTTON_LOAD_MORE_TRANSACTIONS = 2;
@@ -1053,7 +1053,7 @@ public class ChannelMonetizationLayout extends SizeNotifierFrameLayout implement
             }
             ChannelMonetizationLayout.tonString.put(key, tonString);
         }
-        text = AndroidUtilities.replaceMultipleCharSequence("TON", text, tonString);
+        text = AndroidUtilities.replaceMultipleCharSequence("Moto", text, tonString);
         return text;
     }
 
@@ -1132,7 +1132,7 @@ public class ChannelMonetizationLayout extends SizeNotifierFrameLayout implement
 
                 SpannableStringBuilder s = new SpannableStringBuilder(crypto_currency + " ");
                 CharSequence finalS;
-                if ("TON".equalsIgnoreCase(crypto_currency)) {
+                if ("Moto".equalsIgnoreCase(crypto_currency)) {
                     String formatted = formatter.format(value.crypto_amount / 1_000_000_000.0);
                     int index = formatted.indexOf('.');
                     if (index >= 0) {
@@ -1154,7 +1154,7 @@ public class ChannelMonetizationLayout extends SizeNotifierFrameLayout implement
                     finalS = s;
                 }
                 SpannableStringBuilder cryptoAmount = new SpannableStringBuilder(finalS);
-                if ("TON".equalsIgnoreCase(crypto_currency)) {
+                if ("Moto".equalsIgnoreCase(crypto_currency)) {
                     int index = TextUtils.indexOf(cryptoAmount, ".");
                     if (index >= 0) {
                         cryptoAmount.setSpan(new RelativeSizeSpan(13f / 16f), index, cryptoAmount.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -1291,7 +1291,7 @@ public class ChannelMonetizationLayout extends SizeNotifierFrameLayout implement
 
             SpannableStringBuilder value = new SpannableStringBuilder();
             value.append(type < 0 ? "-" : "+");
-            value.append("TON ");
+            value.append("Moto ");
             value.append(formatter.format((Math.abs(amount) / 1_000_000_000.0)));
             int index = TextUtils.indexOf(value, ".");
             if (index >= 0) {

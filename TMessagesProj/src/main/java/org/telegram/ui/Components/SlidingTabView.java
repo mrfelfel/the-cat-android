@@ -84,6 +84,16 @@ public class SlidingTabView extends LinearLayout {
         return selectedTab;
     }
 
+    /** Shows {@code tab} as selected without notifying the delegate (recycled rows). */
+    public void setSelectedTab(int tab) {
+        if (tab < 0 || tab >= tabCount || tab == selectedTab) {
+            return;
+        }
+        selectedTab = tab;
+        tabX = animateTabXTo = tabWidth * tab;
+        invalidate();
+    }
+
     private void didSelectTab(int tab) {
         if (selectedTab == tab) {
             return;

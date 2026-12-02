@@ -8,6 +8,8 @@
 
 package org.telegram.messenger;
 
+import android.os.SystemClock;
+
 import org.telegram.messenger.utils.ImmutableByteArrayOutputStream;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
@@ -45,6 +47,8 @@ public class FileLoadOperation {
     public static volatile DispatchQueue filesQueue = new DispatchQueue("writeFileQueue");
     public static ImmutableByteArrayOutputStream filesQueueByteBuffer;
     private boolean forceSmallChunk;
+    private boolean useDownloadByteBudget;
+    private int downloadConnectionsCount = 2;
     private Runnable fileWriteRunnable;
     public boolean isStory;
 
@@ -844,6 +848,16 @@ public class FileLoadOperation {
                 boolean bigChunk = totalBytesCount >= bigFileSizeFrom;
                 currentDownloadChunkSize = bigChunk ? downloadChunkSizeBig : downloadChunkSize;
                 currentMaxDownloadRequests = bigChunk ? maxDownloadRequestsBig : maxDownloadRequests;
+                // Keep special download paths on their existing scheduling policy.
+                // Snapshot the policy for this operation, including its connection pool.
+                useDownloadByteBudget = totalBytesCount > 0 && key == null && !encryptFile && stream == null &&
+                        !isPreloadVideoOperation && !supportsPreloading && preloadPrefixSize == 0;
+                if (useDownloadByteBudget) {
+                    boolean premium = UserConfig.getInstance(currentAccount).isPremium();
+                    downloadConnectionsCount = premium ? ConnectionsManager.DownloadConnectionsCount : 2;
+                    int byteBudget = (premium ? 16 : 2) * 1024 * 1024;
+                    currentMaxDownloadRequests = byteBudget / currentDownloadChunkSize;
+                }
             }
         }
         final boolean alreadyStarted = state != stateIdle;
@@ -1409,7 +1423,7 @@ public class FileLoadOperation {
         FileLog.d("cancelRequests" + (fullyCancelled != null ? " with callback" : ""));
         if (requestInfos != null) {
             int[] waitingForCancelledCount = new int[1];
-            int[] waitingDownloadSize = new int[2];
+            int[] waitingDownloadSize = new int[ConnectionsManager.DownloadConnectionsCount];
             for (int a = 0; a < requestInfos.size(); a++) {
                 RequestInfo requestInfo = requestInfos.get(a);
                 if (requestInfo.requestToken != 0) {
@@ -1435,13 +1449,13 @@ public class FileLoadOperation {
                             }
                         });
                     }
-                    int index = requestInfo.connectionType == ConnectionsManager.ConnectionTypeDownload ? 0 : 1;
+                    int index = requestInfo.connectionType >>> 16;
                     waitingDownloadSize[index] += requestInfo.chunkSize;
                 }
             }
-            for (int i = 0; i < 2; i++) {
-                int connectionType = i == 0 ? ConnectionsManager.ConnectionTypeDownload : ConnectionsManager.ConnectionTypeDownload2;
-                if (waitingDownloadSize[i] > 1024 * 1024)  {
+            for (int i = 0; i < waitingDownloadSize.length; i++) {
+                int connectionType = ConnectionsManager.ConnectionTypeDownload | (i << 16);
+                if (waitingDownloadSize[i] > getMaxCancelledBytesPerConnection())  {
                     int datacenterId = isCdn ? cdnDatacenterId : this.datacenterId;
                     ConnectionsManager.getInstance(currentAccount).discardConnection(datacenterId, connectionType);
                 }
@@ -2143,7 +2157,7 @@ public class FileLoadOperation {
 
     private void clearOperation(RequestInfo currentInfo, boolean preloadChanged, boolean acceptChunksAfterCancel) {
         long minOffset = Long.MAX_VALUE;
-        int[] waitingDownloadSize = new int[2];
+        int[] waitingDownloadSize = new int[ConnectionsManager.DownloadConnectionsCount];
         for (int a = 0; a < requestInfos.size(); a++) {
             RequestInfo info = requestInfos.get(a);
             minOffset = Math.min(info.offset, minOffset);
@@ -2173,11 +2187,16 @@ public class FileLoadOperation {
                     ConnectionsManager.getInstance(currentAccount).cancelRequest(info.requestToken, true);
                     info.cancelled = true;
                 }
+                // Counted to reconnect connections held up by cancelled responses, see getMaxCancelledBytesPerConnection().
+                // On a fast connection they arrive soon, and a paused preload still keeps them.
+                if (!DownloadSpeedEstimator.isFast()) {
+                    waitingDownloadSize[info.connectionType >>> 16] += info.chunkSize;
+                }
             }
         }
-        for (int i = 0; i < 2; i++) {
-            int connectionType = i == 0 ? ConnectionsManager.ConnectionTypeDownload : ConnectionsManager.ConnectionTypeDownload2;
-            if (waitingDownloadSize[i] > 512 * 1024 * 2)  {
+        for (int i = 0; i < waitingDownloadSize.length; i++) {
+            int connectionType = ConnectionsManager.ConnectionTypeDownload | (i << 16);
+            if (waitingDownloadSize[i] > getMaxCancelledBytesPerConnection())  {
                 int datacenterId = isCdn ? cdnDatacenterId : this.datacenterId;
                 ConnectionsManager.getInstance(currentAccount).discardConnection(datacenterId, connectionType);
             }
@@ -2366,13 +2385,19 @@ public class FileLoadOperation {
             final TLObject request;
             int connectionType;
             if (useConnectionType == -1) {
-                connectionType = requestsCount % 2 == 0 ? ConnectionsManager.ConnectionTypeDownload : ConnectionsManager.ConnectionTypeDownload2;
+                connectionType = ConnectionsManager.ConnectionTypeDownload | ((requestsCount & (downloadConnectionsCount - 1)) << 16);
                 //globalRequestPointer++;
             } else {
                 connectionType = useConnectionType;
             }
 
             int flags = (isForceRequest ? ConnectionsManager.RequestFlagForceDownload : 0);
+            if (useDownloadByteBudget) {
+                flags |= ConnectionsManager.RequestFlagDownloadByteBudget;
+                if (totalBytesCount < 20 * 1024) {
+                    flags |= ConnectionsManager.RequestFlagSmallDownload;
+                }
+            }
             if (isCdn) {
                 TLRPC.TL_upload_getCdnFile req = new TLRPC.TL_upload_getCdnFile();
                 req.file_token = cdnToken;
@@ -2606,6 +2631,9 @@ public class FileLoadOperation {
                             }
                         }
                     }
+                    if (error == null && response != null) {
+                        measureSpeed(response.getObjectSize());
+                    }
                     processRequestResult(requestInfo, error);
                     if (requestInfo.whenCancelled != null) {
                         requestInfo.whenCancelled.run();
@@ -2635,5 +2663,36 @@ public class FileLoadOperation {
 
     public boolean isFinished() {
         return state == stateFinished;
+    }
+
+    // While its requests keep the link busy, consecutive chunks of a file arrive at the link's speed.
+    // A pause between chunks restarts the measurement, as it would include idle time.
+    private long speedStartTime, speedLastTime, speedBytes;
+    private int speedChunks;
+
+    private void measureSpeed(int bytes) {
+        long now = SystemClock.elapsedRealtime();
+        if (speedStartTime == 0 || now - speedLastTime > 2000) {
+            speedStartTime = now;
+            speedBytes = 0;
+            speedChunks = 0;
+        } else {
+            speedBytes += bytes;
+            speedChunks++;
+            if (speedChunks >= 2 && speedBytes >= 128 * 1024 && now - speedStartTime >= 500) {
+                DownloadSpeedEstimator.onSample(speedBytes * 8, now - speedStartTime);
+                speedStartTime = now;
+                speedBytes = 0;
+                speedChunks = 0;
+            }
+        }
+        speedLastTime = now;
+    }
+
+    // Responses to cancelled requests still arrive and delay every later request on their connection,
+    // so above this many of them the connection is reconnected instead. On a slow connection the next
+    // story would wait seconds behind them.
+    private int getMaxCancelledBytesPerConnection() {
+        return isStory && !DownloadSpeedEstimator.isFast() ? 256 * 1024 : 1024 * 1024;
     }
 }

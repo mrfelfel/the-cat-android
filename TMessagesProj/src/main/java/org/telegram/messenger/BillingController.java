@@ -116,7 +116,7 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
             return String.valueOf(amount);
         }
         if ("TON".equalsIgnoreCase(currency)) {
-            return "TON " + (amount / 1_000_000_000.0);
+            return "Moto " + (amount / 1_000_000_000.0);
         }
         if ("XTR".equalsIgnoreCase(currency)) {
             return "XTR " + LocaleController.formatNumber(amount, ',');

@@ -135,8 +135,19 @@ android {
 
 
     defaultConfig {
-        minSdkVersion 21
+        minSdkVersion 24
         targetSdkVersion 36
+
+        // Dev loop: -PcatAbi=arm64-v8a compiles just that ABI. Any C++ change
+        // relinks the whole tmessages.49 shared library with full LTO for
+        // every ABI, so an unfiltered debug build spends most of its time on
+        // ABIs the device never runs. Left unset, every ABI builds as before.
+        def catAbi = project.findProperty("catAbi")
+        if (catAbi) {
+            ndk {
+                abiFilters(*catAbi.split(","))
+            }
+        }
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 

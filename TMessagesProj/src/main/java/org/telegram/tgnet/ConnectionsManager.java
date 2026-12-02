@@ -86,6 +86,8 @@ public class ConnectionsManager extends BaseController {
     public final static int ConnectionTypeUpload = 4;
     public final static int ConnectionTypePush = 8;
     public final static int ConnectionTypeDownload2 = ConnectionTypeDownload | (1 << 16);
+    // Keep in sync with DOWNLOAD_CONNECTIONS_COUNT in tgnet/Defines.h.
+    public final static int DownloadConnectionsCount = 8;
 
     public final static int FileTypePhoto = 0x01000000;
     public final static int FileTypeVideo = 0x02000000;
@@ -103,6 +105,8 @@ public class ConnectionsManager extends BaseController {
     public final static int RequestFlagDoNotWaitFloodWait = 1024;
     public final static int RequestFlagListenAfterCancel = 2048;
     public final static int RequestFlagFailOnServerErrorsExceptFloodWait = 65536;
+    public final static int RequestFlagSmallDownload = 131072;
+    public final static int RequestFlagDownloadByteBudget = 262144;
 
     public final static int ConnectionStateConnecting = 1;
     public final static int ConnectionStateWaitingForNetwork = 2;
@@ -488,7 +492,18 @@ public class ConnectionsManager extends BaseController {
                     FileLog.e(e);
                 }
             }, onQuickAck, onWriteToSocket);
-            native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken);
+            int downloadSize = 0;
+            // Only FileLoadOperation opts in. Live call segments retain their existing scheduling.
+            if ((flags & RequestFlagDownloadByteBudget) != 0 && (connectionType & 0xffff) == ConnectionTypeDownload) {
+                if (object instanceof TLRPC.TL_upload_getFile) {
+                    downloadSize = ((TLRPC.TL_upload_getFile) object).limit;
+                } else if (object instanceof TLRPC.TL_upload_getWebFile) {
+                    downloadSize = ((TLRPC.TL_upload_getWebFile) object).limit;
+                } else if (object instanceof TLRPC.TL_upload_getCdnFile) {
+                    downloadSize = ((TLRPC.TL_upload_getCdnFile) object).limit;
+                }
+            }
+            native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -767,7 +782,23 @@ public class ConnectionsManager extends BaseController {
         return native_isTestBackend(currentAccount) != 0;
     }
 
+    private long lastResumeNetworkMaybeTime;
+
     public void resumeNetworkMaybe() {
+        // Waking a paused network means a full TCP+TLS+MTProto handshake and a
+        // getDifference. On a busy account a push lands every 10-20 s, so the
+        // wake is the expensive part, not the data. Notifications are built
+        // from the push payload, so skipping a wake only delays the background
+        // sync (<=45 s) — it never loses an update, since the client resumes
+        // from its own pts.
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastResumeNetworkMaybeTime < 45_000) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("resumeNetworkMaybe throttled, " + (now - lastResumeNetworkMaybeTime) + "ms since last");
+            }
+            return;
+        }
+        lastResumeNetworkMaybeTime = now;
         native_resumeNetwork(currentAccount, true);
     }
 
@@ -1017,14 +1048,26 @@ public class ConnectionsManager extends BaseController {
     public static native int native_getCurrentDatacenterId(int currentAccount);
     public static native long native_getCurrentAuthKeyId(int currentAccount);
     public static native int native_getTimeDifference(int currentAccount);
-    public static native void native_sendRequest(int currentAccount, long object, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken);
+    public static native void native_sendRequest(int currentAccount, long object, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken, int downloadSize);
     public static native void native_cancelRequest(int currentAccount, int token, boolean notifyServer);
     public static native void native_cleanUp(int currentAccount, boolean resetKeys);
     public static native void native_cancelRequestsForGuid(int currentAccount, int guid);
     public static native void native_bindRequestToGuid(int currentAccount, int requestToken, int guid);
     public static native void native_applyDatacenterAddress(int currentAccount, int datacenterId, String ipAddress, int port);
-    public static native void native_applyServerConfig(int currentAccount, String host, int port, boolean isTelegram, int mainDcId, String pemKey, long fingerprint, boolean resetKeys, boolean probePorts);
+    public static native void native_applyServerConfig(int currentAccount, String host, int port, boolean isTelegram, int mainDcId, String pemKey, long fingerprint, boolean resetKeys, boolean probePorts, String secretHex);
     public static native int native_getConnectionState(int currentAccount);
+    // Which transport the last opened socket is on: 0 unknown, 1 tcp direct,
+    // 2 ws, 3 wss, 4 http long-poll, 5 https long-poll.
+    public static native int native_getActiveTransport(int currentAccount);
+    // Idle time before every connection is suspended. The native default is
+    // the background value (10s); the app raises it while in the foreground so
+    // an idle but visible session does not tear its sockets down every ten
+    // seconds. See ApplicationLoader's foreground detector.
+    public static native void native_setSleepTimeout(int currentAccount, int value);
+    // Runtime switch for the native (tgnet) log. LOGS_ENABLED is compile-time
+    // false unless DEBUG_VERSION is defined, and DEBUG_VERSION makes every
+    // DEBUG_FATAL abort() — so a debug build turns logging on here instead.
+    public static native void native_setLoggingEnabled(boolean enabled);
     public static native void native_setUserId(int currentAccount, long id);
     public static native void native_init(int currentAccount, int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, String installer, String packageId, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection, boolean hasNetwork, int networkType, int performanceClass, boolean probePorts);
     public static native void native_setProxySettings(int currentAccount, String address, int port, String username, String password, String secret);
@@ -1038,7 +1081,7 @@ public class ConnectionsManager extends BaseController {
     public static native void native_discardConnection(int currentAccount, int datacenterId, int connectionType);
     public static native void native_failNotRunningRequest(int currentAccount, int token);
     public static native void native_receivedIntegrityCheckClassic(int currentAccount, int requestToken, String nonce, String token);
-    public static native void native_receivedCaptchaResult(int currentAccount, int[] requestTokens, String token);
+    public static native void native_receivedCaptchaResult(int currentAccount, int requestToken, int generation, String token);
     public static native boolean native_isGoodPrime(byte[] prime, int g);
 
 
@@ -1327,7 +1370,7 @@ public class ConnectionsManager extends BaseController {
     }
 
     @Keep
-    public static void onCaptchaCheck(final int currentAccount, final int requestToken, final String action, final String key_id) {
-        CaptchaController.request(currentAccount, requestToken, action, key_id);
+    public static void onCaptchaCheck(final int currentAccount, final int requestToken, final int generation, final String action, final String key_id) {
+        AndroidUtilities.runOnUIThread(() -> CaptchaController.request(currentAccount, requestToken, generation, action, key_id));
     }
 }

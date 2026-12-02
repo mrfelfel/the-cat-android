@@ -149,7 +149,7 @@ public class ChartHorizontalLinesData {
                 formatterTON.setGroupingUsed(false);
             }
             formatterTON.setMaximumFractionDigits(v > 1_000_000_000 ? 2 : 6);
-            return ChannelMonetizationLayout.replaceTON("TON " + formatterTON.format(v / 1_000_000_000.0), paint, .8f, -dp(.66f), false);
+            return ChannelMonetizationLayout.replaceTON("Moto " + formatterTON.format(v / 1_000_000_000.0), paint, .8f, -dp(.66f), false);
         } else if (formatter == ChartData.FORMATTER_XTR) {
             if (a == 1) {
                 return "≈" + BillingController.getInstance().formatCurrency(v, "USD");

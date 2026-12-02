@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-t="dark">
+<head>
+<meta charset="utf-8">
+<title>CAT</title>
+<meta name="theme-color" content="#07060c">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="bg"><canvas id="sh"></canvas></div>
+<canvas id="cf"></canvas>
+<header><div class="hs"><button class="ib glass" id="bk" aria-label="بازگشت" onclick="CatGoRoot()"></button></div><h1 id="ti"></h1><div class="hs e"><div class="pill glass" id="bal"></div></div></header>
+<main id="app"></main>
+<div id="ov" onclick="if(event.target==this)ov(false)"><div id="sheet"></div></div>
+<div id="toast" class="glass"></div>
+<script src="data.js"></script>
+<script src="ui.js"></script>
+<script src="pages.js"></script>
+<script src="sheet.js"></script>
+<script src="panel.js"></script>
+<script src="bridge.js"></script>
+</body>
+</html>

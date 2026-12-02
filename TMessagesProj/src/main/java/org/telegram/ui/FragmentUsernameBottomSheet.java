@@ -221,7 +221,7 @@ public class FragmentUsernameBottomSheet {
      * inside the message string, swapped here for drawable spans.
      */
     private static CharSequence decorateIcons(String message) {
-        final SpannableString tonIcon = new SpannableString("TON");
+        final SpannableString tonIcon = new SpannableString("Moto");
         ColoredImageSpan span = new ColoredImageSpan(R.drawable.mini_gram_16);
         span.setWidth(dp(13));
         tonIcon.setSpan(span, 0, tonIcon.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -235,7 +235,7 @@ public class FragmentUsernameBottomSheet {
         starIcon.setSpan(starSpan, 0, starIcon.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
         return AndroidUtilities.replaceCharSequence("XTR",
-                AndroidUtilities.replaceCharSequence("TON", AndroidUtilities.replaceTags(message), tonIcon), starIcon);
+                AndroidUtilities.replaceCharSequence("Moto", AndroidUtilities.replaceTags(message), tonIcon), starIcon);
     }
 
     /**

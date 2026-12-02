@@ -26,6 +26,7 @@
 #include "Defines.h"
 #include "ConnectionsManager.h"
 #include "EventObject.h"
+#include "cattransport.h"
 #include "Timer.h"
 #include "NativeByteBuffer.h"
 #include "BuffersStorage.h"
@@ -510,6 +511,18 @@ void ConnectionSocket::openConnection(std::string address, uint16_t port, std::s
             currentSecret = proxySecret->substr(1, 16);
             currentSecretDomain = proxySecret->substr(17);
             tempBuffLength = 65 * 1024;
+        } else if (proxySecret->size() > 1 && ((*proxySecret)[0] == '\xff' || (*proxySecret)[0] == '\xfe')) {
+            // WS / HTTP long-poll relay: the domain for the Host header is the
+            // address we are connecting to.
+            if (catTransport == nullptr) {
+                catTransport = new CatTransport(this);
+            }
+            if (catTransport->configure(*proxySecret, *proxyAddress) != CatTransport::Ok) {
+                closeSocket(1, -1);
+                return;
+            }
+            proxyAuthState = catTransport->initialAuthState();
+            tempBuffLength = catTransport->tempBufferSize();
         } else {
             proxyAuthState = 0;
             tempBuffLength = 0;
@@ -572,29 +585,47 @@ void ConnectionSocket::openConnection(std::string address, uint16_t port, std::s
             closeSocket(1, -1);
             return;
         }
+        // A direct address can be a DNS name — the relay's front domain
+        // (bizibazi.ir) is one. inet_pton only takes literals, so resolve a
+        // name through the delegate and resume in onHostNameResolved(). The
+        // family and port are set here because that resume path jumps
+        // straight to openConnectionInternal().
+        //
+        // The transport selection below must run *before* that resume: it is
+        // what sets proxyAuthState / currentSecret / wsMode, and
+        // onHostNameResolved() skips it.
         if (ipv6) {
             socketAddress6.sin6_family = AF_INET6;
             socketAddress6.sin6_port = htons(port);
-            if (inet_pton(AF_INET6, address.c_str(), &socketAddress6.sin6_addr.s6_addr) != 1) {
-                if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv6 %s", this, address.c_str());
-                closeSocket(1, -1);
-                return;
-            }
         } else {
             socketAddress.sin_family = AF_INET;
             socketAddress.sin_port = htons(port);
-            if (inet_pton(AF_INET, address.c_str(), &socketAddress.sin_addr.s_addr) != 1) {
-                if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv4 %s", this, address.c_str());
-                closeSocket(1, -1);
-                return;
-            }
         }
+        bool addressIsIpv4Literal = !ipv6 && inet_pton(AF_INET, address.c_str(), &socketAddress.sin_addr.s_addr) == 1;
+        bool addressIsIpv6Literal = ipv6 && inet_pton(AF_INET6, address.c_str(), &socketAddress6.sin6_addr.s6_addr) == 1;
+        bool needsHostResolve = !addressIsIpv4Literal && !addressIsIpv6Literal;
+
         uint32_t tempBuffLength;
         if (secret.size() > 17 && secret[0] == '\xee') {
             proxyAuthState = 10;
             currentSecret = secret.substr(1, 16);
             currentSecretDomain = secret.substr(17);
             tempBuffLength = 65 * 1024;
+        } else if (secret.size() > 1 && (secret[0] == '\xff' || secret[0] == '\xfe')) {
+            // WS / HTTP long-poll relay (direct).
+            if (catTransport == nullptr) {
+                catTransport = new CatTransport(this);
+            }
+            if (catTransport->configure(secret, address) != CatTransport::Ok) {
+                closeSocket(1, -1);
+                return;
+            }
+            proxyAuthState = catTransport->initialAuthState();
+            tempBuffLength = catTransport->tempBufferSize();
+            if (LOGS_ENABLED) {
+                DEBUG_D("connection(%p) relay secret: %s",
+                        this, catTransport->transportName());
+            }
         } else {
             proxyAuthState = 0;
             tempBuffLength = 0;
@@ -607,8 +638,39 @@ void ConnectionSocket::openConnection(std::string address, uint16_t port, std::s
                 tempBuffer = new ByteArray(tempBuffLength);
             }
         }
+        // Publish the transport before any early return: a front domain is
+        // resolved through a delegate callback that resumes at
+        // openConnectionInternal(), so a publish placed after this point would
+        // never run for the relay path and the dev UI would keep showing the
+        // previous socket's transport.
+        {
+            const char *transportName;
+            int32_t transportCode;
+            if (catTransport != nullptr && catTransport->isRelay()) {
+                transportName = catTransport->transportName();
+                transportCode = catTransport->transportCode();
+            } else {
+                transportName = "TCP direct";
+                transportCode = 1;
+            }
+            ConnectionsManager::getInstance(instanceNum).setActiveTransport(transportCode);
+            if (LOGS_ENABLED) {
+                DEBUG_D("connection(%p) transport=%s -> %s:%d (authState=%d, tls=%d)",
+                        this, transportName, address.c_str(), (int) port,
+                        proxyAuthState, (catTransport != nullptr && catTransport->usesTls()) ? 1 : 0);
+            }
+        }
+        if (needsHostResolve) {
+            if (LOGS_ENABLED) DEBUG_D("connection(%p) resolving host %s before connect", this, address.c_str());
+            waitingForHostResolve = address;
+            ConnectionsManager::getInstance(instanceNum).delegate->getHostByName(address, instanceNum, this);
+            return;
+        }
     }
 
+    // The proxy branch above publishes nothing: it is not used by this build
+    // (no MTProxy is configured), and its transport is implied by the proxy
+    // address it just logged.
     openConnectionInternal(ipv6);
 }
 
@@ -665,6 +727,17 @@ int32_t ConnectionSocket::checkSocketError(int32_t *error) {
 }
 
 void ConnectionSocket::closeSocket(int32_t reason, int32_t error) {
+    if (LOGS_ENABLED) {
+        // Every teardown says why and in what state: without this a reconnect
+        // loop looks identical whether the peer left, TLS failed or the WS
+        // parser gave up.
+        const char *transport = catTransport != nullptr && catTransport->isRelay()
+                ? catTransport->transportName() : (proxyAuthState ? "tls" : "tcp");
+        DEBUG_D("connection(%p) closing reason=%d error=%d transport=%s state=%d sent=%d wsTx=%u",
+                this, (int) reason, (int) error, transport, (int) proxyAuthState,
+                onConnectedSent ? 1 : 0,
+                (unsigned) (catTransport != nullptr ? catTransport->pendingPayload() : 0));
+    }
     lastEventTime = ConnectionsManager::getInstance(instanceNum).getCurrentTimeMonotonicMillis();
     ConnectionsManager::getInstance(instanceNum).detachConnection(this);
     if (socketFd >= 0) {
@@ -684,6 +757,9 @@ void ConnectionSocket::closeSocket(int32_t reason, int32_t error) {
         tlsBuffer->reuse();
         tlsBuffer = nullptr;
     }
+    if (catTransport != nullptr) {
+        catTransport->reset();
+    }
     onDisconnected(reason, error);
 }
 
@@ -698,7 +774,16 @@ void ConnectionSocket::onEvent(uint32_t events) {
             NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).networkBuffer;
             while (true) {
                 buffer->rewind();
-                readCount = recv(socketFd, buffer->bytes(), READ_BUFFER_SIZE, 0);
+                bool stopLoop = false;
+                if (catTransport != nullptr && catTransport->isRelay()) {
+                    int32_t serr = 0;
+                    readCount = catTransport->recvInto(buffer, &serr, &stopLoop);
+                } else {
+                    readCount = recv(socketFd, buffer->bytes(), READ_BUFFER_SIZE, 0);
+                }
+                if (stopLoop) {
+                    break;
+                }
                 int err = errno;
 //                if (LOGS_ENABLED) DEBUG_D("connection(%p) recv resulted with %d, errno=%d", this, readCount, err);
                 if (readCount < 0) {
@@ -826,6 +911,11 @@ void ConnectionSocket::onEvent(uint32_t events) {
                             closeSocket(1, -1);
                             if (LOGS_ENABLED) DEBUG_E("connection(%p) invalid proxy response on state 6", this);
                         }
+                    } else if (catTransport != nullptr && catTransport->isRelay() &&
+                               (proxyAuthState == 20 || proxyAuthState == 21 || catTransport->isUpgraded() || catTransport->isHttpMode())) {
+                        if (!catTransport->processRead(buffer)) {
+                            return;
+                        }
                     } else if (proxyAuthState == 0) {
                         if (ConnectionsManager::getInstance(instanceNum).delegate != nullptr) {
                             ConnectionsManager::getInstance(instanceNum).delegate->onBytesReceived((int32_t) readCount, currentNetworkType, instanceNum);
@@ -909,13 +999,24 @@ void ConnectionSocket::onEvent(uint32_t events) {
         }
     }
     if (events & EPOLLOUT) {
+        if (!waitingForHostResolve.empty()) {
+            // The socket exists but the front domain has not resolved yet, so
+            // it is not connected. Writing the ClientHello here fails with
+            // SSL_ERROR_SYSCALL and tears down a connection that never
+            // started; the resolve callback reopens and drives this again.
+            return;
+        }
         int32_t error;
         if (checkSocketError(&error) != 0) {
             closeSocket(1, error);
             return;
         } else {
             if (proxyAuthState != 0) {
-                if (proxyAuthState >= 10) {
+                if (catTransport != nullptr && catTransport->isRelay()) {
+                    if (!catTransport->onWritable()) {
+                        return;
+                    }
+                } else if (proxyAuthState >= 10) {
                     if (proxyAuthState == 10) {
                         lastEventTime = ConnectionsManager::getInstance(instanceNum).getCurrentTimeMonotonicMillis();
                         tlsHashMismatch = false;
@@ -1010,7 +1111,12 @@ void ConnectionSocket::onEvent(uint32_t events) {
                 uint32_t remaining = buffer->remaining();
                 if (remaining) {
                     ssize_t sentLength;
-                    if (tlsState != 0) {
+                    if (catTransport != nullptr && catTransport->isRelay() && catTransport->isUpgraded()) {
+                        CatTransport::SendResult r = catTransport->sendStream(buffer, &sentLength);
+                        if (r == CatTransport::SendClose) {
+                            return;
+                        }
+                    } else if (tlsState != 0) {
                         if (remaining > 2878) {
                             remaining = 2878;
                         }
@@ -1092,7 +1198,9 @@ void ConnectionSocket::adjustWriteOp() {
         return;
     }
     eventMask.events = EPOLLIN | EPOLLRDHUP | EPOLLERR | EPOLLET;
-    if (proxyAuthState == 0 && (outgoingByteStream->hasData() || !onConnectedSent) || proxyAuthState == 1 || proxyAuthState == 3 || proxyAuthState == 5 || proxyAuthState == 10) {
+    if (proxyAuthState == 0 && (outgoingByteStream->hasData() || !onConnectedSent) || proxyAuthState == 1 || proxyAuthState == 3 || proxyAuthState == 5 || proxyAuthState == 10
+        || (catTransport != nullptr && catTransport->isRelay() && (proxyAuthState == 19 || proxyAuthState == 20))
+        || (catTransport != nullptr && catTransport->wantsWrite())) {
         eventMask.events |= EPOLLOUT;
     }
     eventMask.data.ptr = eventObject;

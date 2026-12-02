@@ -1451,7 +1451,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     SpannableStringBuilder ssb = new SpannableStringBuilder();
                     if (ton_balance > 0) {
                         if (ton_balance / 1_000_000_000.0 > 1000.0) {
-                            ssb.append("TON ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
+                            ssb.append("Moto ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
                         } else {
                             DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
                             symbols.setDecimalSeparator('.');
@@ -1459,7 +1459,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                             formatterTON.setMinimumFractionDigits(2);
                             formatterTON.setMaximumFractionDigits(3);
                             formatterTON.setGroupingUsed(false);
-                            ssb.append("TON ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
+                            ssb.append("Moto ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
                         }
                     }
                     tonBalanceCell.setTextAndValueAndIcon(getString(R.string.BotBalanceTON), ssb, R.drawable.outline_gram_24, true);
@@ -1869,7 +1869,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     SpannableStringBuilder ssb = new SpannableStringBuilder();
                     if (ton_balance > 0) {
                         if (ton_balance / 1_000_000_000.0 > 1000.0) {
-                            ssb.append("TON ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
+                            ssb.append("Moto ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
                         } else {
                             DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
                             symbols.setDecimalSeparator('.');
@@ -1877,7 +1877,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                             formatterTON.setMinimumFractionDigits(2);
                             formatterTON.setMaximumFractionDigits(3);
                             formatterTON.setGroupingUsed(false);
-                            ssb.append("TON ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
+                            ssb.append("Moto ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
                         }
                     }
                     tonBalanceCell.setValue(ssb, true);

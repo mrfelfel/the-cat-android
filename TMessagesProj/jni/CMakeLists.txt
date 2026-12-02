@@ -65,6 +65,10 @@ add_library(tgnet STATIC
         tgnet/ConnectionSession.cpp
         tgnet/ConnectionsManager.cpp
         tgnet/ConnectionSocket.cpp
+        tgnet/cattransport.cpp
+        tgnet/wsproto.cpp
+        tgnet/httpx.cpp
+        tgnet/tlsx.cpp
         tgnet/Datacenter.cpp
         tgnet/EventObject.cpp
         tgnet/FileLog.cpp
@@ -84,8 +88,11 @@ target_compile_definitions(tgnet PUBLIC
         HAVE_PTHREAD)
 target_include_directories(tgnet PUBLIC
         boringssl/include/)
+# tlsx.cpp needs C++17 for boringssl's span.h; the rest of tgnet stays on
+# the project default (C++14) so nothing else is affected.
+set_source_files_properties(tgnet/tlsx.cpp PROPERTIES COMPILE_FLAGS "-std=c++17")
 target_link_libraries(tgnet
-        crypto)
+        crypto ssl)
 
 # tlottie (prebuilt Rust static library)
 add_library(tlottie STATIC IMPORTED)

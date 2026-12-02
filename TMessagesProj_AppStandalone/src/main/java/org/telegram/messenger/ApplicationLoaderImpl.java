@@ -19,6 +19,8 @@ import org.telegram.messenger.web.R;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TL_smsjobs;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_cat;
+import org.telegram.thecat.CatApi;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.AlertsCreator;
@@ -140,6 +142,9 @@ public class ApplicationLoaderImpl extends ApplicationLoader {
         if (constructor == TL_smsjobs.TL_updateSmsJob.constructor) {
             return new TL_smsjobs.TL_updateSmsJob();
         }
+        if (constructor == TL_cat.TL_marketUpdate.constructor) {
+            return new TL_cat.TL_marketUpdate();
+        }
         return super.parseTLUpdate(constructor);
     }
 
@@ -147,6 +152,10 @@ public class ApplicationLoaderImpl extends ApplicationLoader {
     public void processUpdate(int currentAccount, TLRPC.Update update) {
         if (update instanceof TL_smsjobs.TL_updateSmsJob) {
             SMSJobController.getInstance(currentAccount).processJobUpdate(((TL_smsjobs.TL_updateSmsJob) update).job_id);
+            return;
+        }
+        if (update instanceof TL_cat.TL_marketUpdate) {
+            CatApi.dispatchMarketUpdate((TL_cat.TL_marketUpdate) update);
         }
     }
 

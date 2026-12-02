@@ -86,11 +86,39 @@ Install identity and device signals (the fingerprint), plus diagnostics:
 | `slow` | the same hook, for a request that succeeded but took ≥ 5 s |
 | `loop` | the same operation ≥ 20× in a minute |
 | `retry` | `SendMessagesHelper.retrySendMessage` |
+| `network` | `CatNetResolver` — a resolve that could not reach any layer |
 
 **Diagnostics are folded before sending.** A retry loop that fired 10,000 times
 is one report with `count: 10000`, not 10,000 reports. The server stores that
 count and every read sums it. This is the difference between a bug report and a
 write flood on the analytics server.
+
+### Expected conditions are not errors
+
+Two reports made up 6,668 of the 9,512 `error` occurrences in the first week of
+`12.10.1-CAT1` (measured 2026-12-02, canalyze):
+
+- **`thecat_channel.txt` absent.** The asset is stamped by
+  `scripts/inject-channels.sh` into channel builds and absent in every other
+  one; `TheCatChannel.read()` correctly answers `""`. It still went through
+  `FileLog.e`, which reports, so every un-stamped install sent a
+  `FileNotFoundException` — 2,458 in a week, for a normal state. It is a debug
+  line now.
+- **catnet finding no document.** The resolver walks twelve layers (static
+  GitHub IPs, mirrors, Go proxies, DoT/DoH, plain DNS, eitaa, DNS TXT) and
+  falls back to the seed when all fail. On a filtered or offline link that is
+  the expected outcome and the caller keeps working, but it was reported as an
+  exception: 4,210 in a week that the dashboard reads as an app error.
+
+The replacement for catnet is a `network` diagnostic, `catnet_resolve_failed`,
+with the reason truncated to 300 characters — the Go error lists every attempt
+and runs to kilobytes. This keeps the signal: a resolve that fails while the
+network is up is what censorship looks like from the device, and the count says
+how many clients are fully blocked.
+
+Rejected alternatives: filtering the name out server-side, or widening the
+fold window. Both hide the condition instead of classifying it, and the useful
+part is exactly the count.
 
 Never collected: contacts, SMS, location, installed package list, MAC, IMEI,
 serial, advertising ID.

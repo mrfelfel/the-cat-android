@@ -161,6 +161,27 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private SizeNotifierFrameLayout contentView;
     private UniversalRecyclerView listView;
     private View actionBarBackground;
+    private String pingLabel; // last measured ping result for the Network quality row
+    private boolean devTickerStarted;
+    private final Runnable devTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (listView == null || getParentActivity() == null
+                    || getParentActivity().isFinishing() || !devTickerStarted) {
+                return;
+            }
+            listView.adapter.update(false);
+            AndroidUtilities.runOnUIThread(this, 1000);
+        }
+    };
+
+    // Keeps the debug rows (live transport, memory) refreshing while this
+    // screen is open. Started from fillItems' debug branch, stopped on destroy.
+    private void startDevTicker() {
+        if (devTickerStarted) return;
+        devTickerStarted = true;
+        AndroidUtilities.runOnUIThread(devTicker, 1000);
+    }
 
     private ActionBarMenuItem searchItem, otherItem;
     private String query;
@@ -502,6 +523,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
 
+        devTickerStarted = false;
+        AndroidUtilities.cancelRunOnUIThread(devTicker);
+
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().removeObserver(this, NotificationCenter.starBalanceUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.newSuggestionsAvailable);
@@ -778,6 +802,37 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(SettingCell.Factory.of(20, 0xFF55CA47, 0xFF27B434, 0, getString(R.string.DebugSendLogs)));
             items.add(SettingCell.Factory.of(21, 0xFF55CA47, 0xFF27B434, 0, getString(R.string.DebugSendLastLogs)));
             items.add(SettingCell.Factory.of(22, 0xFFF45255, 0xFFDF3955, 0, getString(R.string.DebugClearLogs)));
+            // Live transport, reported by the native socket layer, next to what
+            // was requested. This is the difference that matters: the override
+            // says what we asked for, this says what the socket actually opened.
+            int activeTransport = 0;
+            int connState = 0;
+            try {
+                activeTransport = org.telegram.tgnet.ConnectionsManager.native_getActiveTransport(currentAccount);
+                connState = org.telegram.tgnet.ConnectionsManager.native_getConnectionState(currentAccount);
+            } catch (Throwable ignored) {
+            }
+            String stateLabel;
+            switch (connState) {
+                case org.telegram.tgnet.ConnectionsManager.ConnectionStateConnected: stateLabel = "connected"; break;
+                case org.telegram.tgnet.ConnectionsManager.ConnectionStateConnecting: stateLabel = "connecting"; break;
+                case org.telegram.tgnet.ConnectionsManager.ConnectionStateWaitingForNetwork: stateLabel = "waiting for network"; break;
+                case org.telegram.tgnet.ConnectionsManager.ConnectionStateConnectingToProxy: stateLabel = "connecting to proxy"; break;
+                case org.telegram.tgnet.ConnectionsManager.ConnectionStateUpdating: stateLabel = "updating"; break;
+                default: stateLabel = "unknown";
+            }
+            org.telegram.thecat.CatNetResolver cnr = org.telegram.thecat.CatNetResolver.getInstance();
+            items.add(SettingCell.Factory.of(28, 0xFF1BA4ED, 0xFF1488E1, 0, "Connection transport",
+                    "live: " + org.telegram.thecat.CatNetResolver.activeTransportLabel(activeTransport)
+                            + "  ·  " + stateLabel
+                            + "  ·  " + cnr.getResolvedHost() + ":" + cnr.getResolvedPort()));
+            // Network quality: ping latency to the resolved endpoint.
+            items.add(SettingCell.Factory.of(29, 0xFF55CA47, 0xFF27B434, 0, "Network quality",
+                    pingLabel != null ? pingLabel : "tap to measure"));
+            // Memory / CPU: live process and system memory stats.
+            items.add(SettingCell.Factory.of(30, 0xFFF09F1B, 0xFFE18A11, 0, "Memory / CPU",
+                    org.telegram.thecat.CatNetResolver.getMemoryStats()));
+            startDevTicker();
         }
 
         items.add(UItem.asCustomShadow(versionView));
@@ -914,6 +969,62 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             case 22:
                 FileLog.cleanupLogs();
                 break;
+            case 28: {
+                // Transport picker: list dialog showing current selection.
+                final org.telegram.thecat.CatNetResolver r = org.telegram.thecat.CatNetResolver.getInstance();
+                final String cur = r.getTransportOverride();
+                final String[] values = {null, "tcp", "ws", "http"};
+                final String[] labels = {
+                        (cur == null ? "✓ " : "") + "Auto (recommended)",
+                        ("tcp".equals(cur) ? "✓ " : "") + "TCP raw",
+                        ("ws".equals(cur) ? "✓ " : "") + "WebSocket",
+                        ("http".equals(cur) ? "✓ " : "") + "HTTP long-poll"
+                };
+                AlertDialog.Builder pb = new AlertDialog.Builder(getParentActivity(), resourceProvider);
+                pb.setTitle("Connection transport");
+                pb.setItems(labels, (dlg, which) -> {
+                    r.setTransportOverride(values[which]);
+                    // Re-apply now so existing sockets drop and the next ones
+                    // open on the chosen transport — otherwise the picker would
+                    // silently take effect only on the next natural reconnect.
+                    org.telegram.thecat.TheCatServers.applyStoredServerToAccount(currentAccount);
+                    listView.adapter.update(false);
+                });
+                showDialog(pb.create());
+                break;
+            }
+            case 29: {
+                // Measure TCP connect time to the resolved endpoint in background.
+                final org.telegram.thecat.CatNetResolver r = org.telegram.thecat.CatNetResolver.getInstance();
+                if (r.getResolvedHost() == null) {
+                    pingLabel = "not resolved yet";
+                    listView.adapter.update(true);
+                    break;
+                }
+                pingLabel = "measuring…";
+                listView.adapter.update(true);
+                new Thread(() -> {
+                    final long ms = r.measurePingMs();
+                    final String host = r.getResolvedHost();
+                    final String transport = r.getEffectiveTransport();
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (ms >= 0) {
+                            String quality = ms < 50 ? "excellent" : ms < 150 ? "good" : ms < 400 ? "fair" : "poor";
+                            pingLabel = String.format("%d ms · %s · %s:%d · %s",
+                                    ms, quality, host, r.getResolvedPort(), transport);
+                        } else {
+                            pingLabel = "timeout/unreachable · " + transport;
+                        }
+                        if (listView != null) listView.adapter.update(true);
+                    });
+                }, "CatNetPing").start();
+                break;
+            }
+            case 30: {
+                // Just refresh the memory stats row.
+                listView.adapter.update(true);
+                break;
+            }
             case 23: {
                 if (MessagesController.getInstance(currentAccount).isFrozen()) {
                     AccountFrozenAlert.show(currentAccount);

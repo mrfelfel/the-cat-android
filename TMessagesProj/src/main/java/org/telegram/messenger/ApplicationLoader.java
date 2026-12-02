@@ -412,6 +412,11 @@ public class ApplicationLoader extends Application {
 
         try {
             ConnectionsManager.native_setJava(false);
+            // Native tgnet logging is off at compile time unless DEBUG_VERSION
+            // is defined (and defining it aborts on DEBUG_FATAL). Turn it on
+            // here for debug/log-enabled builds so transport decisions land in
+            // logcat under the "tgnet" tag.
+            ConnectionsManager.native_setLoggingEnabled(BuildVars.LOGS_ENABLED);
         } catch (UnsatisfiedLinkError error) {
             throw new RuntimeException("can't load native libraries " +  Build.CPU_ABI + " lookup folder " + NativeLoader.getAbiFolder());
         }
@@ -422,6 +427,15 @@ public class ApplicationLoader extends Application {
                 super.onActivityStarted(activity);
                 if (wasInBackground) {
                     ensureCurrentNetworkGet(true);
+                }
+                updateSleepTimeout(false);
+            }
+
+            @Override
+            public void onActivityStopped(Activity activity) {
+                super.onActivityStopped(activity);
+                if (isBackground()) {
+                    updateSleepTimeout(true);
                 }
             }
         };
@@ -551,6 +565,22 @@ public class ApplicationLoader extends Application {
             ConnectionsManager.getInstance(a).setPushConnectionEnabled(false);
         }
         startPushService();
+    }
+
+    /**
+     * Tells the native layer how long an idle connection may live. The native
+     * default is the 10-second background value, so without this a visible app
+     * suspends every socket after ten idle seconds and the connection looks
+     * like it keeps dropping.
+     */
+    private static void updateSleepTimeout(boolean background) {
+        final int value = background ? 10000 : 60 * 60 * 1000;
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (!UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
+            ConnectionsManager.native_setSleepTimeout(a, value);
+        }
     }
 
     public static void startPushService() {

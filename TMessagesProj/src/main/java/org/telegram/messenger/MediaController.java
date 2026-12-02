@@ -1476,9 +1476,21 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     }
                 };
                 TelephonyManager mgr = (TelephonyManager) ApplicationLoader.applicationContext.getSystemService(Context.TELEPHONY_SERVICE);
-                if (mgr != null) {
+                // Android 12+ refuses listen() without READ_PHONE_STATE, and the
+                // app never asks for it: pausing playback during a call is a
+                // nicety, not worth a permission prompt. "Declared but not
+                // granted" is the normal state, so check before calling instead
+                // of throwing on every MediaController init (652 reports a week).
+                boolean canListen = mgr != null
+                        && (Build.VERSION.SDK_INT < 23
+                        || ApplicationLoader.applicationContext.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED);
+                if (canListen) {
                     mgr.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE);
                 }
+            } catch (SecurityException e) {
+                // A ROM or a grant revoked mid-flight can still refuse it. That
+                // is a missing optional permission, not an app error.
+                FileLog.d("MediaController: call-state listener not permitted");
             } catch (Exception e) {
                 FileLog.e(e);
             }

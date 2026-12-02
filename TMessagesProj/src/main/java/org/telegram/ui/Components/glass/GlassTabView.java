@@ -10,7 +10,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -71,6 +73,9 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private int colorSelectedText;
     private int colorDefault;
     private boolean usePremiumCounter;
+
+    private boolean iconOnly;
+    private final Paint circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private TabAnimation tabAnimation;
     private TLRPC.TL_attachMenuBot tabAnimationBot;
@@ -147,11 +152,56 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         }
     }
 
+    /**
+     * Same footprint as {@link #drawCircle} but built up from concentric layers
+     * so the tab reads as a raised object: an outer glow that flares when
+     * selected, a solid disc, a radial sheen from the top-left, a bright rim and
+     * an inner disc the icon sits on.
+     */
+    private void drawCircleLayered(Canvas canvas, float viewWidth, float selectedFactor) {
+        final float alpha = AnimatorUtils.DECELERATE_INTERPOLATOR.getInterpolation(selectedFactor);
+        final float cx = viewWidth / 2f;
+        final float cy = getHeight() / 2f;
+        final float baseR = Math.min(viewWidth, getHeight()) / 2f - dpf2(4f);
+
+        // 1. Outer glow — reads as light spilling out of the button.
+        circlePaint.setStyle(Paint.Style.FILL);
+        circlePaint.setColor(Theme.multAlpha(colorSelected, lerp(0.06f, 0.18f, alpha)));
+        canvas.drawCircle(cx, cy, baseR + dpf2(4f), circlePaint);
+
+        // 2. Solid disc.
+        circlePaint.setColor(Theme.multAlpha(colorSelected, lerp(0.16f, 0.34f, alpha)));
+        canvas.drawCircle(cx, cy, baseR, circlePaint);
+
+        // 3. Sheen: a radial gradient anchored top-left, as if lit from above.
+        circlePaint.setShader(new RadialGradient(cx - baseR * 0.35f, cy - baseR * 0.45f,
+                baseR * 1.6f,
+                new int[]{Theme.multAlpha(0xFFFFFFFF, 0.22f + 0.16f * alpha),
+                          Theme.multAlpha(0xFFFFFFFF, 0f)},
+                null, Shader.TileMode.CLAMP));
+        canvas.drawCircle(cx, cy, baseR, circlePaint);
+        circlePaint.setShader(null);
+
+        // 4. Bright rim.
+        circlePaint.setStyle(Paint.Style.STROKE);
+        circlePaint.setStrokeWidth(dpf2(1.25f));
+        circlePaint.setColor(Theme.multAlpha(colorSelected, lerp(0.4f, 0.85f, alpha)));
+        canvas.drawCircle(cx, cy, baseR - dpf2(0.6f), circlePaint);
+
+        // 5. Inner disc the icon rests on — the layer that makes it look inset.
+        circlePaint.setStyle(Paint.Style.FILL);
+        circlePaint.setColor(Theme.multAlpha(colorSelected, lerp(0.10f, 0.22f, alpha)));
+        canvas.drawCircle(cx, cy, baseR - dpf2(3.5f), circlePaint);
+    }
+
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
         final float viewWidth = hasVisualWidth ? visualWidth : getWidth();
         final float selectedFactor = hasGestureSelectedOverride ? gestureSelectedOverride : isSelectedAnimator.getFloatValue();
-        if (selectedFactor > 0 && !skipDrawSelector) {
+
+        if (iconOnly) {
+            drawCircleLayered(canvas, viewWidth, selectedFactor);
+        } else if (selectedFactor > 0 && !skipDrawSelector) {
             final float alpha = AnimatorUtils.DECELERATE_INTERPOLATOR.getInterpolation(selectedFactor);
 
             paintCounterBackground.setColor(Theme.multAlpha(colorSelected, 0.09f * alpha));
@@ -411,6 +461,21 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         return tab;
     }
 
+    /**
+     * A tab drawn as a bare circle with the icon inside — no label, and larger
+     * than the labelled tabs either side of it, so it reads as a different kind
+     * of destination rather than as one of the same row.
+     */
+    public static GlassTabView createCircleTab(Context context, Theme.ResourcesProvider resourcesProvider,
+                                               TabAnimation tabAnimation, @StringRes int stringRes) {
+        final GlassTabView tab = createMainTab(context, resourcesProvider, tabAnimation, stringRes);
+        tab.iconOnly = true;
+        tab.textView.setVisibility(GONE);
+        tab.circlePaint.setAntiAlias(true);
+        tab.imageView.setLayoutParams(LayoutHelper.createFrame(26, 26, Gravity.CENTER));
+        return tab;
+    }
+
     public static GlassTabView createAvatar(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount, @StringRes int stringRes) {
         GlassTabView tab = new GlassTabView(context);
         tab.textView.setText(LocaleController.getString(stringRes));
@@ -514,6 +579,9 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     @Override
     public float measureTextWidth() {
+        if (iconOnly) {
+            return dp(40);
+        }
         return defaultTextPaint.measureText(textView.getText().toString());
     }
 
@@ -521,6 +589,9 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     @Override
     public float measureTextWidth(float textSizeDp) {
+        if (iconOnly) {
+            return dp(40);
+        }
         if (scaledTextPaint == null) {
             scaledTextPaint = new TextPaint(defaultTextPaint);
         }
@@ -547,6 +618,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         CALLS(R.raw.tab_calls),
         CHATS(R.raw.tab_chats),
         SETTINGS(R.raw.tab_settings),
+        CAT(TabAnimationType.STATIC, R.drawable.tabs_cat_24),
 
         CHECKLIST(R.raw.tab_checklist, R.raw.tab_checklist_reverse),
         COLORS(R.raw.tab_colors, R.raw.tab_colors_reverse),

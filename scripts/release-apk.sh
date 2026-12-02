@@ -69,18 +69,21 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
 # --- Flavor selection: default both; --arm / --fat narrow it; --dev swaps
-#     the severity dimension from store to dev ---
+#     the severity dimension from store to dev; --brand=<id> builds a brand pack
+# ---
 FLAVORS=(afat aarm)
 SKIP_BUILD=0
 SEVERITY=store
 WANT_FAT=0
+BRAND=""
 for arg in "$@"; do
     case "$arg" in
         --arm)        FLAVORS=(aarm) ;;
         --fat)        FLAVORS=(afat); WANT_FAT=1 ;;
         --dev)        SEVERITY=dev; FLAVORS=(aarm) ;;
+        --brand=*)    BRAND="${arg#--brand=}"; FLAVORS=(aarm) ;;
         --skip-build) SKIP_BUILD=1 ;;
-        *) fail "Unknown option: $arg (use --arm, --fat, --dev, --skip-build)" ;;
+        *) fail "Unknown option: $arg (use --arm, --fat, --dev, --brand=<id>, --skip-build)" ;;
     esac
 done
 # Dev has no afat variant, so --fat together with --dev (in either order) is a
@@ -89,6 +92,25 @@ done
 if [ "$SEVERITY" = dev ] && [ "$WANT_FAT" = 1 ]; then
     fail "--dev is ARM-only and cannot be combined with --fat"
 fi
+GRADLE_EXTRA=()
+if [ -n "$BRAND" ]; then
+    [ "$SEVERITY" = store ] || fail "--brand cannot be combined with --dev"
+    [ -f "brands/$BRAND/brand.json" ] || fail "No brand pack at brands/$BRAND/brand.json"
+    [ -d "brands/$BRAND/build/res" ] \
+        || fail "brands/$BRAND/build/res missing — run: python3 scripts/brand-assets.py brands/$BRAND"
+    BRAND_META="$(PYTHONUNBUFFERED=1 python3 -I -c "
+import json,sys
+d=json.load(open(sys.argv[1]))
+print(d['name_en']); print(d['application_id'])" "brands/$BRAND/brand.json")"
+    BRAND_NAME="$(printf '%s' "$BRAND_META" | sed -n 1p)"
+    BRAND_APPID="$(printf '%s' "$BRAND_META" | sed -n 2p)"
+    GRADLE_EXTRA+=("-Pbrand=$BRAND")
+    declare -A OUT_NAME=(
+        [aarm]="${BRAND_NAME}-${VERSION}-ARM-ZeroHub.apk"
+        [afat]="${BRAND_NAME}-${VERSION}-ZeroHub.apk"
+    )
+fi
+
 
 # JDK: Gradle 8.11 supports Java 17..23 — newer (e.g. Homebrew openjdk 27
 # after a brew upgrade) breaks :buildSrc config. Honor RELEASE_JAVA_HOME,
@@ -203,7 +225,7 @@ if [ "$SKIP_BUILD" = 1 ]; then
     done
 else
     step "Building ${GRADLE_TASKS[*]}"
-    ./gradlew "${GRADLE_TASKS[@]}" "${GRADLE_FLAGS[@]}"
+    ./gradlew "${GRADLE_TASKS[@]}" "${GRADLE_EXTRA[@]}" "${GRADLE_FLAGS[@]}"
 fi
 
 # --- Sign + verify each selected flavor (always re-sign; Gradle's signature is not trusted) ---
@@ -237,6 +259,14 @@ for flavor in "${FLAVORS[@]}"; do
     "$APKSIGNER" verify --verbose --print-certs "$APK_SRC" | grep -E \
         'Verifies$|Verified using v[123] scheme|certificate DN|key size' \
         || fail "Verification failed: $APK_SRC"
+
+    if [ -n "$BRAND" ]; then
+        got_id="$("$APKANALYZER" manifest application-id "$APK_SRC" 2>/dev/null | tr -d '[:space:]')"
+        [ "$got_id" = "$BRAND_APPID" ] \
+            || fail "$APK_SRC applicationId is '$got_id', expected '$BRAND_APPID' (brand $BRAND)"
+        lbl="$("$APKANALYZER" manifest print "$APK_SRC" 2>/dev/null | grep -o 'android:label="[^"]*"' | head -1)"
+        echo "    brand=$BRAND appId=$got_id label=$lbl"
+    fi
 
     cp "$APK_SRC" "$OUT"
     echo "DONE  $(du -h "$OUT" | cut -f1)  ->  $OUT"

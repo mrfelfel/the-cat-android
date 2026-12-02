@@ -3505,11 +3505,31 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 statusDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(null, dp(26));
                 statusDrawable.center = true;
-                logoDrawable = context.getResources().getDrawable(R.drawable.telegram_logo_2).mutate();
-                logoDrawable.setBounds(0, dp(2), logoDrawable.getIntrinsicWidth(), dp(2) + logoDrawable.getIntrinsicHeight());
-                logoDrawable.setColorFilter(getThemedColor(Theme.key_telegram_color_dialogsLogo), PorterDuff.Mode.MULTIPLY);
+                // The stock header paints the Telegram wordmark vector across the
+                // whole title, hiding the text underneath, and only TheCat has
+                // that wordmark. A branded build draws its own: the pack's
+                // brand_logo vector if it ships one, otherwise just the brand name
+                // in the action bar's own typeface with no logo.
+                Drawable headerLogo = null;
+                try {
+                    if (org.telegram.thecat.Brand.isBranded()) {
+                        int id = context.getResources().getIdentifier("brand_logo", "drawable", context.getPackageName());
+                        if (id != 0) {
+                            headerLogo = context.getResources().getDrawable(id).mutate();
+                        }
+                    } else {
+                        headerLogo = context.getResources().getDrawable(R.drawable.telegram_logo_2).mutate();
+                    }
+                } catch (Throwable t) {
+                    FileLog.e(t);
+                }
                 SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));
-                ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (headerLogo != null && headerLogo.getIntrinsicWidth() > 0 && headerLogo.getIntrinsicHeight() > 0) {
+                    headerLogo.setBounds(0, dp(2), headerLogo.getIntrinsicWidth(), dp(2) + headerLogo.getIntrinsicHeight());
+                    headerLogo.setColorFilter(getThemedColor(Theme.key_telegram_color_dialogsLogo), PorterDuff.Mode.MULTIPLY);
+                    logoDrawable = headerLogo;
+                    ssb.setSpan(new ImageSpan(headerLogo), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
                 actionBar.setTitle(ssb, statusDrawable);
                 updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
             }

@@ -47,6 +47,15 @@ public:
     int64_t getCurrentTimeMonotonicMillis();
     int32_t getCurrentTime();
     int32_t getCurrentPingTime();
+    // How long an idle network may stay up before all connections are
+    // suspended. Java raises it while the app is in the foreground; left at
+    // the background default, a foreground app suspends its sockets every
+    // ten idle seconds and the connection appears to flap.
+    void setSleepTimeout(int32_t value);
+    // Which transport the last opened socket is on, for the dev UI:
+    // 0 unknown, 1 tcp direct, 2 ws, 3 wss, 4 http long-poll, 5 https long-poll.
+    void setActiveTransport(int32_t code);
+    int32_t getActiveTransport();
     uint32_t getCurrentDatacenterId();
     int64_t getCurrentAuthKeyId();
     bool isTestBackend();
@@ -63,7 +72,7 @@ public:
     //  - Telegram (isTelegram=true): restore real Telegram DC 1..5, leave options unlocked
     // Sets the per-instance RSA key, switches the current DC, optionally resets auth keys,
     // then reconnects. Runs on the network thread.
-    void applyServerConfig(std::string host, uint32_t port, bool isTelegram, uint32_t mainDcId, std::string pemKey, uint64_t fingerprint, bool resetKeys, bool probePorts);
+    void applyServerConfig(std::string host, uint32_t port, bool isTelegram, uint32_t mainDcId, std::string pemKey, uint64_t fingerprint, bool resetKeys, bool probePorts, std::string secretHex);
     void setDelegate(ConnectiosManagerDelegate *connectiosManagerDelegate);
     ConnectionState getConnectionState();
     void setUserId(int64_t userId);
@@ -91,7 +100,7 @@ public:
     void reconnect(int32_t datacentrId, int32_t connectionType);
     void failNotRunningRequest(int32_t token);
     void receivedIntegrityCheckClassic(int32_t requestToken, std::string nonce, std::string token);
-    void receivedCaptchaResult(int32_t requestTokensCount, int32_t* requestTokens, std::string token);
+    void receivedCaptchaResult(int32_t requestToken, int32_t generation, std::string token);
     void moveToDatacenter(uint32_t datacenterId);
 
 private:
@@ -110,7 +119,7 @@ private:
     void requestSaltsForDatacenter(Datacenter *datacenter, bool media, bool useTempConnection);
     void clearRequestsForDatacenter(Datacenter *datacenter, HandshakeType type);
     void registerForInternalPushUpdates();
-    void processRequestQueue(uint32_t connectionType, uint32_t datacenterId);
+    void processRequestQueue(uint32_t connectionType, uint32_t datacenterId, Connection *connectedDownload = nullptr);
     void authorizeOnMovingDatacenter();
     void authorizedOnMovingDatacenter();
     Datacenter *getDatacenterWithId(uint32_t datacenterId);
@@ -132,6 +141,7 @@ private:
     void attachConnection(ConnectionSocket *connection);
     void detachConnection(ConnectionSocket *connection);
     TLObject *TLdeserialize(TLObject *request, uint32_t bytes, NativeByteBuffer *data);
+    TLObject *TLdeserializeInternal(TLObject *request, uint32_t bytes, NativeByteBuffer *data);
     TLObject *getRequestWithMessageId(int64_t messageId);
     void onDatacenterHandshakeComplete(Datacenter *datacenter, HandshakeType type, int32_t timeDiff);
     void onDatacenterExportAuthorizationComplete(Datacenter *datacenter);
@@ -145,6 +155,10 @@ private:
     int32_t instanceNum = 0;
     uint32_t configVersion = 5;
     Config *config = nullptr;
+
+    // Written from the network thread in ConnectionSocket::openConnection and
+    // read from the JNI thread; atomic so neither needs a lock.
+    std::atomic<int32_t> activeTransport{0};
 
     std::list<EventObject *> events;
 
@@ -199,6 +213,7 @@ private:
     std::map<int32_t, int32_t> guidsByRequests;
     std::map<int64_t, int64_t> resendRequests;
     Datacenter *deserializingDatacenter;
+    uint32_t deserializeDepth = 0;
 
     std::string proxyUser = "";
     std::string proxyPassword = "";
@@ -279,6 +294,7 @@ private:
     ConnectiosManagerDelegate *delegate;
 
     friend class ConnectionSocket;
+    friend class CatTransport;
     friend class ConnectionSession;
     friend class Connection;
     friend class Timer;

@@ -1,5 +1,32 @@
 apply plugin: 'com.android.application'
 
+// --- Brand pack -------------------------------------------------------------
+//
+//   ./gradlew assembleAarmStandalone -Pbrand=vibe
+//
+// A brand is the app under a different name, icon and applicationId, sharing the
+// Cat server and billing. It is NOT a product flavor: one flavor per brand makes
+// AGP emit a full variant per brand, which stops being workable past a handful.
+// A brand is instead a data pack at brands/<id>/ whose generated res (from
+// scripts/brand-assets.py) and brand.json values are folded into the app module
+// only, so the library -- and therefore its R8 output and native .so -- is never
+// recompiled for a brand.
+//
+// No -Pbrand: the build is TheCat, with APP_PACKAGE from gradle.properties, so
+// every existing build command keeps its current meaning.
+def brandId = project.hasProperty('brand') ? project.property('brand').toString() : null
+def brandInfo = null
+if (brandId != null) {
+    def brandJson = new File(rootProject.projectDir, "brands/${brandId}/brand.json")
+    if (!brandJson.exists()) {
+        throw new GradleException("-Pbrand=${brandId}: brands/${brandId}/brand.json not found")
+    }
+    brandInfo = new groovy.json.JsonSlurper().parseText(brandJson.text)
+    if (brandInfo.id != null && brandInfo.id != brandId) {
+        throw new GradleException("brands/${brandId}/brand.json declares id '${brandInfo.id}'")
+    }
+}
+
 repositories {
     mavenCentral()
     google()
@@ -27,7 +54,14 @@ android {
     compileSdkVersion 36
     buildToolsVersion '36.0.0'
 
-    defaultConfig.applicationId = APP_PACKAGE
+    defaultConfig.applicationId = brandInfo != null ? brandInfo.application_id : APP_PACKAGE
+
+    // The auth-menu shortcut names the app's own package explicitly, so it must
+    // follow the brand's applicationId or a branded build would open the default
+    // build's settings instead of its own.
+    defaultConfig.manifestPlaceholders = [
+            appPackage: defaultConfig.applicationId
+    ]
 
     sourceSets.main.jniLibs.srcDirs = ['../TMessagesProj/jni/']
 
@@ -93,6 +127,20 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), '../TMessagesProj/proguard-rules.pro'
             ndk.debugSymbolLevel = 'FULL'
         }
+    }
+
+    // Brand res override the app's own res (strings, mipmaps) but sit on the
+    // build-type source sets, not `main`, so they never collide with the app's
+    // own files of the same name -- build-type res takes precedence over `main`
+    // instead of being merged as a duplicate. The library is untouched.
+    if (brandInfo != null) {
+        def brandRes = new File(rootProject.projectDir, "brands/${brandId}/build/res")
+        if (!brandRes.exists()) {
+            throw new GradleException(
+                    "brands/${brandId}/build/res missing -- run: python3 scripts/brand-assets.py brands/${brandId}")
+        }
+        sourceSets.debug.res.srcDir brandRes
+        sourceSets.standalone.res.srcDir brandRes
     }
 
     sourceSets.debug {
@@ -180,7 +228,7 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion 21
+        minSdkVersion 24
         targetSdkVersion 36
         versionName APP_VERSION_NAME
         ndkVersion "27.2.12479018"
@@ -221,4 +269,18 @@ apply plugin: 'com.google.gms.google-services'
 // missing Firebase and the app runs without push.
 tasks.matching { it.name.startsWith('process') && it.name.contains('Dev') && it.name.endsWith('GoogleServices') }.configureEach {
     enabled = false
+}
+
+// A brand carries a new applicationId that is by definition not in
+// google-services.json either, so it hits the same missing-client failure. Same
+// handling as dev: skip the plugin and let hasServices() fall back to no push.
+// Registering a brand's applicationId in the Firebase project (and re-exporting
+// google-services.json) is what turns push on for it; until then this keeps the
+// build working instead of failing the variant.
+if (brandInfo != null) {
+    tasks.matching {
+        it.name.startsWith('process') && it.name.endsWith('GoogleServices')
+    }.configureEach {
+        enabled = false
+    }
 }

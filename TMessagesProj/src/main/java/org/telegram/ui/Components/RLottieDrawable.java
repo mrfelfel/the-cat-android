@@ -360,8 +360,13 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
-                } else {
+                } else if (ptrToUse != null) {
                     result = ptrToUse.getFrame(currentFrame, backgroundBitmap, needClearBitmap);
+                } else {
+                    // The native document never materialised (the JNI factory
+                    // returned 0). Nothing to render, and retrying the create is
+                    // the caller's job, not this frame's.
+                    return LOAD_FRAME_RESULT_ERROR;
                 }
                 if (bitmapsCache != null && bitmapsCache.needGenCache()) {
                     if (!genCacheSend) {
@@ -1253,7 +1258,12 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
 
     private boolean canLoadFrames() {
         if (precache) {
-            return bitmapsCache != null || fallbackCache;
+            // fallbackCache only says "render directly instead of caching"; it
+            // does not mean the native document exists. When creation failed,
+            // nativePtr is null and pendingNativeInit is already false, and the
+            // frame path then dereferenced it — one NPE per frame until the
+            // animation stopped (766 in a week on 12.10.1-CAT1).
+            return bitmapsCache != null || (fallbackCache && (nativePtr != null || pendingNativeInit));
         } else {
             return nativePtr != null || pendingNativeInit;
         }

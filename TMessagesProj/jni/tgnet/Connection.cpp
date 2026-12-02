@@ -459,15 +459,24 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
 
     uint8_t useSecret = 0;
     if (!firstPacketSent) {
+        // \xff / \xfe secrets are the WS / long-poll relay's own handshake
+        // material, consumed by ConnectionSocket before any MTProto byte is
+        // written. Feeding them into the obfuscated2 key derivation here would
+        // make the client encrypt the transport header with a key the server
+        // cannot reproduce — it derives its keys from the stream with no
+        // secret at all, so the protocol tag decrypts to noise and the
+        // connection is reset on arrival.
+        const bool addressSecretIsTransport =
+                !secret.empty() && (secret[0] == '\xff' || secret[0] == '\xfe');
         if (!overrideProxyAddress.empty()) {
             if (!overrideProxySecret.empty()) {
                 useSecret = 1;
-            } else if (!secret.empty()) {
+            } else if (!secret.empty() && !addressSecretIsTransport) {
                 useSecret = 2;
             }
         } else if (!ConnectionsManager::getInstance(currentDatacenter->instanceNum).proxyAddress.empty() && !ConnectionsManager::getInstance(currentDatacenter->instanceNum).proxySecret.empty()) {
             useSecret = 1;
-        } else if (!secret.empty()) {
+        } else if (!secret.empty() && !addressSecretIsTransport) {
             useSecret = 2;
         }
         if (useSecret != 0) {
@@ -593,7 +602,14 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
         
         AES_ctr128_encrypt(bytes, temp, 64, &encryptKey, encryptIv, encryptCount, &encryptNum);
         memcpy(bytes + 56, temp + 56, 8);
-        
+
+        // The server admits obfuscated2 only when bytes 56..59 carry a known
+        // protocol tag; a stream without one is reset on arrival.
+        if (LOGS_ENABLED) {
+            DEBUG_D("connection(%p) obf header tag=%02x%02x%02x%02x proto=%d",
+                    this, bytes[56], bytes[57], bytes[58], bytes[59], (int) currentProtocolType);
+        }
+
         firstPacketSent = true;
     }
     if (currentProtocolType == ProtocolTypeEF) {

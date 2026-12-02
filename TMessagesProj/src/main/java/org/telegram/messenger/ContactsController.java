@@ -37,6 +37,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_account;
+import org.telegram.thecat.Brand;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.Bulletin;
 
@@ -386,12 +387,36 @@ public class ContactsController extends BaseController {
         }
     }
 
+    /**
+     * The system account type this build registers its contacts under. Derived
+     * from the running applicationId rather than a literal: a brand build has a
+     * different applicationId, and a literal would make every brand share one
+     * account type on a device where two are installed -- the brands would then
+     * delete and rewrite each other's contact account.
+     */
+    private static String getAccountType() {
+        String id = ApplicationLoader.getApplicationId();
+        return TextUtils.isEmpty(id) ? ApplicationLoader.applicationContext.getPackageName() : id;
+    }
+
+    /**
+     * The custom MIME type prefix a contact row's profile/call actions are stored
+     * under. Built from the running applicationId for the same reason as
+     * {@link #getAccountType()}: a brand's applicationId differs, and a literal
+     * would make the contacts provider hand a brand's call/profile actions to
+     * another installed brand -- or to a stale row whose type no longer matches
+     * the build reading it.
+     */
+    private static String getContactsMimePrefix() {
+        return "vnd.android.cursor.item/vnd." + getAccountType();
+    }
+
     public void checkAppAccount() {
         systemAccount = null;
         Utilities.globalQueue.postRunnable(() -> {
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
             try {
-                Account[] accounts = am.getAccountsByType("com.thecat.messenger");
+                Account[] accounts = am.getAccountsByType(getAccountType());
                 for (int a = 0; a < accounts.length; a++) {
                     Account acc = accounts[a];
                     boolean found = false;
@@ -423,7 +448,7 @@ public class ContactsController extends BaseController {
                 readContacts();
                 if (systemAccount == null) {
                     try {
-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "com.thecat.messenger");
+                        systemAccount = new Account("" + getUserConfig().getClientUserId(), getAccountType());
                         am.addAccountExplicitly(systemAccount, "", null);
                     } catch (Exception ignore) {
 
@@ -437,7 +462,7 @@ public class ContactsController extends BaseController {
         try {
             systemAccount = null;
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
-            Account[] accounts = am.getAccountsByType("com.thecat.messenger");
+            Account[] accounts = am.getAccountsByType(getAccountType());
             for (int a = 0; a < accounts.length; a++) {
                 Account acc = accounts[a];
                 boolean found = false;
@@ -513,7 +538,7 @@ public class ContactsController extends BaseController {
                 AndroidUtilities.runOnUIThread(() -> {
                     AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
                     try {
-                        Account[] accounts = am.getAccountsByType("com.thecat.messenger");
+                        Account[] accounts = am.getAccountsByType(getAccountType());
                         systemAccount = null;
                         for (int a = 0; a < accounts.length; a++) {
                             Account acc = accounts[a];
@@ -531,7 +556,7 @@ public class ContactsController extends BaseController {
 
                     }
                     try {
-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "com.thecat.messenger");
+                        systemAccount = new Account("" + getUserConfig().getClientUserId(), getAccountType());
                         am.addAccountExplicitly(systemAccount, "", null);
                     } catch (Exception ignore) {
 
@@ -2315,27 +2340,27 @@ public class ContactsController extends BaseController {
 
         builder = ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI);
         builder.withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
-        builder.withValue(ContactsContract.Data.MIMETYPE, "vnd.android.cursor.item/vnd.com.thecat.messenger.android.profile");
+        builder.withValue(ContactsContract.Data.MIMETYPE, getContactsMimePrefix() + ".android.profile");
         builder.withValue(ContactsContract.Data.DATA1, user.id);
-        builder.withValue(ContactsContract.Data.DATA2, "The Cat Profile");
+        builder.withValue(ContactsContract.Data.DATA2, Brand.name() + " Profile");
         builder.withValue(ContactsContract.Data.DATA3, LocaleController.formatString("ContactShortcutMessage", R.string.ContactShortcutMessage, phoneOrName));
         builder.withValue(ContactsContract.Data.DATA4, user.id);
         query.add(builder.build());
 
         builder = ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI);
         builder.withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
-        builder.withValue(ContactsContract.Data.MIMETYPE, "vnd.android.cursor.item/vnd.com.thecat.messenger.android.call");
+        builder.withValue(ContactsContract.Data.MIMETYPE, getContactsMimePrefix() + ".android.call");
         builder.withValue(ContactsContract.Data.DATA1, user.id);
-        builder.withValue(ContactsContract.Data.DATA2, "The Cat Voice Call");
+        builder.withValue(ContactsContract.Data.DATA2, Brand.name() + " Voice Call");
         builder.withValue(ContactsContract.Data.DATA3, LocaleController.formatString("ContactShortcutVoiceCall", R.string.ContactShortcutVoiceCall, phoneOrName));
         builder.withValue(ContactsContract.Data.DATA4, user.id);
         query.add(builder.build());
 
         builder = ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI);
         builder.withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
-        builder.withValue(ContactsContract.Data.MIMETYPE, "vnd.android.cursor.item/vnd.com.thecat.messenger.android.call.video");
+        builder.withValue(ContactsContract.Data.MIMETYPE, getContactsMimePrefix() + ".android.call.video");
         builder.withValue(ContactsContract.Data.DATA1, user.id);
-        builder.withValue(ContactsContract.Data.DATA2, "The Cat Video Call");
+        builder.withValue(ContactsContract.Data.DATA2, Brand.name() + " Video Call");
         builder.withValue(ContactsContract.Data.DATA3, LocaleController.formatString("ContactShortcutVideoCall", R.string.ContactShortcutVideoCall, phoneOrName));
         builder.withValue(ContactsContract.Data.DATA4, user.id);
         query.add(builder.build());

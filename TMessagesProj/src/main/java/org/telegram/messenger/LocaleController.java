@@ -1489,7 +1489,7 @@ public class LocaleController {
         if (value == null) {
             value = "LOC_ERR:" + key;
         }
-        return value;
+        return org.telegram.thecat.Brand.rebrand(value);
     }
 
     public static String getServerString(String key) {
@@ -1500,7 +1500,7 @@ public class LocaleController {
                 value = ApplicationLoader.applicationContext.getString(resourceId);
             }
         }
-        return value;
+        return org.telegram.thecat.Brand.rebrand(value);
     }
 
     public static String getString(@StringRes int res) {
@@ -1652,6 +1652,7 @@ public class LocaleController {
                 int resourceId = ApplicationLoader.applicationContext.getResources().getIdentifier(key + "_other", "string", ApplicationLoader.applicationContext.getPackageName());
                 value = ApplicationLoader.applicationContext.getString(resourceId);
             }
+            value = org.telegram.thecat.Brand.rebrand(value);
             value = value.replace("%d", "%1$s");
             value = value.replace("%1$d", "%1$s");
 
@@ -1739,6 +1740,7 @@ public class LocaleController {
                 }
             }
 
+            value = org.telegram.thecat.Brand.rebrand(value);
             if (getInstance().currentLocale != null) {
                 return String.format(getInstance().currentLocale, value, args);
             } else {
@@ -1788,6 +1790,7 @@ public class LocaleController {
                 }
             }
 
+            value = org.telegram.thecat.Brand.rebrand(value);
             SpannableStringBuilder builder = new SpannableStringBuilder(value);
             for (int i = 0; i < args.length; i++) {
                 String formatter = "s";

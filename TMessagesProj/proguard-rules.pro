@@ -166,6 +166,25 @@
     public boolean usesDirectPayments();
 }
 
+# Cat panel push hook. The TL update dispatcher calls
+# ApplicationLoader.parseTLUpdate/processUpdate virtually; the library's own R8
+# pass sees only the base (null / no-op) and the app-module override that
+# constructs cat.marketUpdate is invisible to it. Same trap as the store bridge:
+# without these, release builds drop every market push before the panel sees it.
+-keepclassmembers class org.telegram.messenger.ApplicationLoader {
+    public org.telegram.tgnet.TLRPC$Update parseTLUpdate(int);
+    public void processUpdate(int, org.telegram.tgnet.TLRPC$Update);
+}
+-keepclassmembers class * extends org.telegram.messenger.ApplicationLoader {
+    public org.telegram.tgnet.TLRPC$Update parseTLUpdate(int);
+    public void processUpdate(int, org.telegram.tgnet.TLRPC$Update);
+}
+# The panel's bridge entry points and the pushed update type are referenced from
+# the app module (WebView bridge, update hook), so the library pass must not
+# strip them.
+-keep class org.telegram.thecat.CatApi { *; }
+-keep class org.telegram.tgnet.tl.TL_cat$TL_marketUpdate { *; }
+
 # gomobile address-resolver (catnet.aar). The native side binds these by name via
 # JNI (Java_org_thegram_thecat_catnet_mobile_Mobile_new_ etc.), so R8 must not
 # rename or strip them. Mirrors the AAR's consumer rules for the library's own pass.
@@ -179,3 +198,10 @@
 -keep class io.canalyze.sdk.** { *; }
 -keepclassmembers class io.canalyze.sdk.** { *; }
 -dontwarn io.canalyze.sdk.**
+
+# Brand text rebrand. Called from LocaleController (same library, so R8 sees the
+# call), but the brand name is read from a resource the app module overrides and
+# the rebrand runs only when a brand is installed. Keeping the entry point makes
+# a release build behave exactly like a debug one: the same strings get rewritten
+# or not, with no inlining difference between the two.
+-keep class org.telegram.thecat.Brand { *; }

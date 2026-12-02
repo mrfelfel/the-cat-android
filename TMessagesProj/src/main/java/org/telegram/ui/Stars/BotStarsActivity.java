@@ -106,9 +106,9 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
     private final ChannelMonetizationLayout.ProceedOverview totalValue = ChannelMonetizationLayout.ProceedOverview.as("XTR", getString(R.string.BotStarsOverviewTotalBalance));
     private final ChannelMonetizationLayout.ProceedOverview totalProceedsValue =     ChannelMonetizationLayout.ProceedOverview.as("XTR", getString(R.string.BotStarsOverviewTotalProceeds));
 
-    private final ChannelMonetizationLayout.ProceedOverview tonAvailableValue =      ChannelMonetizationLayout.ProceedOverview.as("TON", getString(R.string.BotMonetizationOverviewAvailable));
-    private final ChannelMonetizationLayout.ProceedOverview tonLastWithdrawalValue = ChannelMonetizationLayout.ProceedOverview.as("TON", getString(R.string.BotMonetizationOverviewLastWithdrawal));
-    private final ChannelMonetizationLayout.ProceedOverview tonLifetimeValue =       ChannelMonetizationLayout.ProceedOverview.as("TON", getString(R.string.BotMonetizationOverviewTotal));
+    private final ChannelMonetizationLayout.ProceedOverview tonAvailableValue =      ChannelMonetizationLayout.ProceedOverview.as("Moto", getString(R.string.BotMonetizationOverviewAvailable));
+    private final ChannelMonetizationLayout.ProceedOverview tonLastWithdrawalValue = ChannelMonetizationLayout.ProceedOverview.as("Moto", getString(R.string.BotMonetizationOverviewLastWithdrawal));
+    private final ChannelMonetizationLayout.ProceedOverview tonLifetimeValue =       ChannelMonetizationLayout.ProceedOverview.as("Moto", getString(R.string.BotMonetizationOverviewTotal));
 
     private final CharSequence withdrawInfo;
 
@@ -676,7 +676,7 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
             formatter.setGroupingUsed(false);
         }
         formatter.setMaximumFractionDigits(crypto_amount / 1_000_000_000.0 > 1.5 ? 2 : 6);
-        SpannableStringBuilder ssb = new SpannableStringBuilder(replaceTON("TON " + formatter.format(crypto_amount / 1_000_000_000.0), tonBalanceTitle.getPaint(), .9f, true));
+        SpannableStringBuilder ssb = new SpannableStringBuilder(replaceTON("Moto " + formatter.format(crypto_amount / 1_000_000_000.0), tonBalanceTitle.getPaint(), .9f, true));
         int index = TextUtils.indexOf(ssb, ".");
         if (index >= 0) {
             ssb.setSpan(tonBalanceTitleSizeSpan, index, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

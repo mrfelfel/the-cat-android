@@ -1,0 +1,1530 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>بازرس APK — کلید RSA و سرور</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel2: #1b1f28;
+    --line: #262b36;
+    --text: #e6e8ee;
+    --dim: #8b93a3;
+    --accent: #f2a2c0;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 64px;
+    background: var(--bg); color: var(--text);
+    font: 15px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, system-ui, sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 16px; margin: 0 0 14px; font-weight: 600; }
+  .sub { color: var(--dim); font-size: 13.5px; margin-bottom: 28px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 22px; margin-bottom: 18px;
+  }
+  .panel.dim { background: transparent; }
+  label { display: block; font-size: 13px; color: var(--dim); margin-bottom: 8px; }
+  .drop {
+    border: 1.5px dashed var(--line); border-radius: 12px;
+    padding: 34px 20px; text-align: center; cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--panel2); }
+  .drop strong { display: block; margin-bottom: 4px; font-weight: 600; }
+  .drop span { color: var(--dim); font-size: 13px; }
+  input[type=file] { display: none; }
+  button {
+    font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 9px;
+    padding: 7px 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #2a1c24; border-color: #5a3346; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1 1 auto; }
+  .mono, pre, code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    direction: ltr; text-align: left; unicode-bidi: isolate;
+  }
+  pre {
+    background: #0c0e12; border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; font-size: 12.5px; line-height: 1.6;
+    overflow: auto; white-space: pre; margin: 10px 0 0;
+  }
+  .muted { color: var(--dim); font-size: 13px; }
+  .small { font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: right; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 12.5px; }
+  tr:last-child td { border-bottom: 0; }
+  .chip {
+    display: inline-block; padding: 1px 9px; border-radius: 999px;
+    font-size: 11.5px; line-height: 1.7; border: 1px solid transparent; white-space: nowrap;
+  }
+  .chip.hi { background: #12301f; color: var(--ok); border-color: #1d5236; }
+  .chip.mid { background: #33290f; color: var(--warn); border-color: #5c4a17; }
+  .chip.lo { background: #2a2f3a; color: var(--dim); border-color: #38404e; }
+  .kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 14px; font-size: 13.5px; }
+  .kv .k { color: var(--dim); }
+  .keycard { border: 1px solid var(--line); border-radius: 12px; padding: 16px 16px 6px; margin-bottom: 14px; }
+  .keycard .title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; }
+  .keycard .title b { font-size: 15px; }
+  .portlist { font-family: ui-monospace, Menlo, monospace; direction: ltr; text-align: left; }
+  .host { font-family: ui-monospace, Menlo, monospace; direction: ltr; text-align: left; font-size: 13.5px; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: var(--dim); font-size: 13px; }
+  .err { color: var(--bad); }
+  .warnbox { color: var(--warn); font-size: 13px; }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .scroll { max-height: 320px; overflow: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>بازرس APK — کلید RSA و سرور</h1>
+  <p class="sub">
+    فایل APK را اینجا بگذارید: کلید عمومی RSA، آدرس سرور و پورت‌ها را از خود بیلد درمی‌آورد.
+    همه‌چیز داخل همین صفحه و روی دستگاه شما انجام می‌شود؛ هیچ‌چیزی جایی ارسال نمی‌شود.
+  </p>
+
+  <div class="panel">
+    <label class="drop" id="drop" for="file">
+      <strong>APK را اینجا رها کنید یا کلیک کنید</strong>
+      <span>apk / zip — dex، assets، res، resources.arsc و (در صورت نیاز) کتابخانه‌های بومی</span>
+      <input type="file" id="file" accept=".apk,.zip,.aab,application/vnd.android.package-archive">
+    </label>
+    <div class="row" style="margin-top:14px">
+      <div class="grow muted" id="status">هنوز فایلی انتخاب نشده.</div>
+      <label class="small muted" style="margin:0;display:flex;gap:6px;align-items:center">
+        <input type="checkbox" id="scanNative" checked> بررسی کتابخانه‌های بومی (.so)
+      </label>
+    </div>
+  </div>
+
+  <div id="out"></div>
+
+  <div class="panel dim">
+    <div class="muted small">
+      روش کار: dex فقط به‌صورت رشته‌ها و دستورالعمل‌های بایت‌کد خوانده می‌شود؛ مقدار پورت معمولاً ثابت
+      عددی است، پس ابزار آن را از <span class="mono">const</span>هایی که در همان متد روی فیلد
+      <span class="mono">port</span> نوشته می‌شوند بیرون می‌کشد. اثر انگشت با همان روش لایه بومی
+      (TL bytes(n)+bytes(e)، SHA-1، ۸ بایت آخر به‌صورت little-endian) حساب می‌شود.
+    </div>
+  </div>
+</div>
+
+<script id="core">
+/* =========================================================================
+   Core scanner — no DOM here.
+   Exposed as ApkScanner on globalThis so it can be exercised from Node.
+   ========================================================================= */
+const ApkScanner = (function () {
+  'use strict';
+
+  // ---------- bytes ----------
+  function u16(b, o) { return b[o] | (b[o + 1] << 8); }
+  function u32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+  function i32(b, o) { return b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24); }
+  function u64(b, o) { return u32(b, o) + u32(b, o + 4) * 4294967296; }
+
+  function fromCodes(codes) {
+    let s = '';
+    for (let i = 0; i < codes.length; i += 4096) {
+      s += String.fromCharCode.apply(null, codes.slice(i, i + 4096));
+    }
+    return s;
+  }
+
+  function latin1(b, from, to) {
+    const codes = [];
+    for (let i = from; i < to; i++) codes.push(b[i]);
+    return fromCodes(codes);
+  }
+
+  // ---------- inflate ----------
+  async function inflateRaw(bytes) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('این مرورگر DecompressionStream ندارد؛ از Chrome / Edge / Safari جدید استفاده کنید.');
+    }
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    const write = (async () => { await writer.write(bytes); await writer.close(); })().catch(() => {});
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      total += r.value.length;
+    }
+    await write;
+    const out = new Uint8Array(total);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  }
+
+  // ---------- sha-1 / sha-256 ----------
+  function sha1(data) {
+    const ml = data.length;
+    const padded = ((ml + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(padded);
+    buf.set(data);
+    buf[ml] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(padded - 8, Math.floor(ml / 0x20000000) >>> 0);
+    dv.setUint32(padded - 4, (ml << 3) >>> 0);
+    let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    const w = new Uint32Array(80);
+    for (let off = 0; off < padded; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 80; i++) { const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = (x << 1) | (x >>> 31); }
+      let a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        const t = ((((a << 5) | (a >>> 27)) >>> 0) + (f >>> 0) + e + k + w[i]) >>> 0;
+        e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+    }
+    const out = new Uint8Array(20);
+    const ov = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4].forEach((h, i) => ov.setUint32(i * 4, h));
+    return out;
+  }
+
+  const K256 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  function sha256(data) {
+    const ml = data.length;
+    const padded = ((ml + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(padded);
+    buf.set(data);
+    buf[ml] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(padded - 8, Math.floor(ml / 0x20000000) >>> 0);
+    dv.setUint32(padded - 4, (ml << 3) >>> 0);
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    for (let off = 0; off < padded; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+        const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K256[i] + w[i]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    const out = new Uint8Array(32);
+    const ov = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4, h5, h6, h7].forEach((x, i) => ov.setUint32(i * 4, x));
+    return out;
+  }
+
+  function hex(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i++) s += (u8[i] < 16 ? '0' : '') + u8[i].toString(16);
+    return s;
+  }
+
+  // ---------- base64 ----------
+  function b64decode(str) {
+    const clean = str.replace(/[\s\r\n]+/g, '');
+    if (!clean || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return null;
+    const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    const out = new Uint8Array(Math.floor((clean.length * 3) / 4) - pad);
+    let buf = 0, bits = 0, o = 0;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean.charCodeAt(i);
+      let v;
+      if (ch >= 65 && ch <= 90) v = ch - 65;
+      else if (ch >= 97 && ch <= 122) v = ch - 71;
+      else if (ch >= 48 && ch <= 57) v = ch + 4;
+      else if (ch === 43) v = 62;
+      else if (ch === 47) v = 63;
+      else continue;
+      buf = ((buf << 6) | v) & 0xffffff;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; out[o++] = (buf >>> bits) & 0xff; }
+    }
+    return out.subarray(0, o);
+  }
+
+  // ---------- ASN.1 / RSA ----------
+  function asn1Item(b, p) {
+    const tag = b[p];
+    let len = b[p + 1];
+    let q = p + 2;
+    if (len & 0x80) {
+      const n = len & 0x7f;
+      len = 0;
+      for (let i = 0; i < n; i++) len = len * 256 + b[q + i];
+      q += n;
+    }
+    return { tag, start: q, end: q + len };
+  }
+
+  function trimZeros(u) {
+    let i = 0;
+    while (i < u.length - 1 && u[i] === 0) i++;
+    return u.subarray(i);
+  }
+
+  function rsaFromDer(der) {
+    try {
+      const top = asn1Item(der, 0);
+      if (top.tag !== 0x30 || top.end > der.length) return null;
+      const c1 = asn1Item(der, top.start);
+      if (c1.tag === 0x02) {
+        const c2 = asn1Item(der, c1.end);
+        if (c2.tag !== 0x02) return null;
+        return {
+          n: trimZeros(der.subarray(c1.start, c1.end)),
+          e: trimZeros(der.subarray(c2.start, c2.end)),
+          spki: false
+        };
+      }
+      if (c1.tag === 0x30) {
+        const c2 = asn1Item(der, c1.end);
+        if (c2.tag !== 0x03) return null;
+        const inner = asn1Item(der, c2.start + 1);
+        if (inner.tag !== 0x30) return null;
+        const m = asn1Item(der, inner.start);
+        const e = asn1Item(der, m.end);
+        if (m.tag !== 0x02 || e.tag !== 0x02) return null;
+        return {
+          n: trimZeros(der.subarray(m.start, m.end)),
+          e: trimZeros(der.subarray(e.start, e.end)),
+          spki: true
+        };
+      }
+      return null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // Telegram's fingerprint: TL-serialize bytes(n) + bytes(e), SHA-1, take the
+  // last 8 bytes (offset 12) as a little-endian uint64.
+  function tlBytes(u) {
+    const len = u.length;
+    const head = len <= 253
+      ? new Uint8Array([len])
+      : new Uint8Array([254, len & 0xff, (len >>> 8) & 0xff, (len >>> 16) & 0xff]);
+    // NativeByteBuffer::writeByteArray pads to 4 bytes *including* the length
+    // header, so the header size takes part in the alignment.
+    const total = head.length + len;
+    const pad = (4 - (total % 4)) % 4;
+    const out = new Uint8Array(total + pad);
+    out.set(head, 0);
+    out.set(u, head.length);
+    return out;
+  }
+
+  function tgFingerprint(n, e) {
+    const a = tlBytes(n), b = tlBytes(e);
+    const buf = new Uint8Array(a.length + b.length);
+    buf.set(a, 0);
+    buf.set(b, a.length);
+    const d = sha1(buf);
+    let v = 0n;
+    for (let i = 0; i < 8; i++) v |= BigInt(d[12 + i]) << BigInt(8 * i);
+    return {
+      hex: '0x' + v.toString(16).padStart(16, '0'),
+      dec: v.toString()
+    };
+  }
+
+  // ---------- MUTF-8 ----------
+  function decodeMutf8(b, start, end) {
+    const lim = end == null ? b.length : end;
+    const codes = [];
+    let i = start;
+    while (i < lim) {
+      const a = b[i];
+      if (a === 0) break;
+      i++;
+      if (a < 0x80) { codes.push(a); continue; }
+      if ((a & 0xe0) === 0xc0) { codes.push(((a & 0x1f) << 6) | (b[i++] & 0x3f)); continue; }
+      if ((a & 0xf0) === 0xe0) {
+        const c1 = b[i++] & 0x3f, c2 = b[i++] & 0x3f;
+        codes.push(((a & 0x0f) << 12) | (c1 << 6) | c2);
+        continue;
+      }
+      if ((a & 0xf8) === 0xf0) {
+        const c1 = b[i++] & 0x3f, c2 = b[i++] & 0x3f, c3 = b[i++] & 0x3f;
+        let cp = (((a & 0x07) << 18) | (c1 << 12) | (c2 << 6) | c3) - 0x10000;
+        codes.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+        continue;
+      }
+      codes.push(0xfffd);
+    }
+    return fromCodes(codes);
+  }
+
+  // ---------- zip ----------
+  function findEocd(b) {
+    const stop = Math.max(0, b.length - 65557 - 22);
+    for (let i = b.length - 22; i >= stop; i--) {
+      if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x05 && b[i + 3] === 0x06) return i;
+    }
+    return -1;
+  }
+
+  function listZip(b) {
+    const eocd = findEocd(b);
+    if (eocd < 0) throw new Error('این فایل یک آرشیو ZIP/APK معتبر نیست.');
+    let count = u16(b, eocd + 10);
+    let cdSize = u32(b, eocd + 12);
+    let cdOff = u32(b, eocd + 16);
+    if (count === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) {
+      const loc = eocd - 20;
+      if (loc >= 0 && u32(b, loc) === 0x07064b50) {
+        const z = u64(b, loc + 8);
+        if (z + 56 <= b.length && u32(b, z) === 0x06064b50) {
+          count = u64(b, z + 32);
+          cdSize = u64(b, z + 40);
+          cdOff = u64(b, z + 48);
+        }
+      }
+    }
+    const entries = [];
+    let p = cdOff;
+    for (let i = 0; i < count && p + 46 <= b.length; i++) {
+      if (u32(b, p) !== 0x02014b50) break;
+      const flags = u16(b, p + 8);
+      const method = u16(b, p + 10);
+      let csize = u32(b, p + 20);
+      let usize = u32(b, p + 24);
+      const nameLen = u16(b, p + 28);
+      const extraLen = u16(b, p + 30);
+      const commentLen = u16(b, p + 32);
+      let localOff = u32(b, p + 42);
+      const name = decodeMutf8(b, p + 46, p + 46 + nameLen);
+      if (usize === 0xffffffff || csize === 0xffffffff || localOff === 0xffffffff) {
+        let e = p + 46 + nameLen;
+        const endE = e + extraLen;
+        while (e + 4 <= endE) {
+          const id = u16(b, e), sz = u16(b, e + 2);
+          if (id === 0x0001) {
+            let q = e + 4;
+            if (usize === 0xffffffff) { usize = u64(b, q); q += 8; }
+            if (csize === 0xffffffff) { csize = u64(b, q); q += 8; }
+            if (localOff === 0xffffffff) { localOff = u64(b, q); q += 8; }
+          }
+          e += 4 + sz;
+        }
+      }
+      if (!(flags & 1)) entries.push({ name, method, csize, usize, localOff });
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return entries;
+  }
+
+  async function readEntry(b, e) {
+    const p = e.localOff;
+    if (p + 30 > b.length || u32(b, p) !== 0x04034b50) throw new Error('ورودی خراب: ' + e.name);
+    const nl = u16(b, p + 26);
+    const el = u16(b, p + 28);
+    const start = p + 30 + nl + el;
+    const data = b.subarray(start, Math.min(start + e.csize, b.length));
+    if (e.method === 0) return data;
+    if (e.method === 8) return await inflateRaw(data);
+    throw new Error('روش فشرده‌سازی پشتیبانی نمی‌شود (' + e.method + '): ' + e.name);
+  }
+
+  // ---------- host helpers ----------
+  function isIpv4(s) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+    if (!m) return false;
+    for (let i = 1; i <= 4; i++) if (+m[i] > 255) return false;
+    return true;
+  }
+
+  const BAD_EXT = /\.(java|kt|so|dex|xml|json|png|jpg|jpeg|webp|gif|mp3|mp4|ogg|ttf|otf|zip|apk|jar|properties|txt|html|css|js|bin|dat|db|svg|ico|pdf|csv|aar|pro|gradle|kts|smali|class|webp|heic|cache|lock)$/i;
+
+  // A dotted lowercase string is only treated as a host when its last label
+  // looks like a real TLD; otherwise every preference key ("android.app.x")
+  // and mock host would be reported.
+  const TLD_EXTRA = new Set(('com net org edu gov int mil info biz name pro app dev ' +
+    'io co tv cc xyz online site store cloud tech top vip live life shop blog news media ' +
+    'agency digital studio design art world space today email link click network social ' +
+    'website press host zone city plus chat page wiki ltd group global company center ' +
+    'academy school institute foundation travel hotel market crypto exchange game games ' +
+    'fun one team works run app tools finance capital money bank insurance').split(/\s+/));
+
+  function hostPartOf(s) {
+    let t = String(s).trim();
+    const url = /^[a-z][a-z0-9+.-]*:\/\/(.+)$/i.exec(t);
+    if (url) t = url[1];
+    t = t.split(/[\/?#]/)[0];
+    return t;
+  }
+
+  function hostAccepted(h, mode) {
+    if (!h || h.length < 2 || h.length > 253) return false;
+    if (/\s/.test(h)) return false;
+    if (isIpv4(h)) return true;
+    if (h === 'localhost') return true;
+    if ((mode === 'json' || mode === 'bare') && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(h) && h.length >= 3) return true;
+    const domain = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h);
+    if (!domain || BAD_EXT.test(h)) return false;
+    const tld = h.slice(h.lastIndexOf('.') + 1);
+    if (!/^[a-z]{2,24}$/.test(tld)) return false;
+    if (mode === 'loose') return true;
+    return tld.length === 2 || TLD_EXTRA.has(tld);
+  }
+
+  // ---------- accumulators ----------
+  function newAcc() {
+    return {
+      keys: new Map(),
+      hosts: new Map(),
+      other: new Map(),
+      notes: [],
+      stats: { dexes: 0, strings: 0, methods: 0, entries: 0, inflated: 0, start: Date.now() }
+    };
+  }
+
+  function addPortToHost(host, port, score, evidence, method) {
+    if (!(port > 0 && port < 65536)) return;
+    const cur = host.ports.get(port);
+    if (cur) {
+      cur.score = Math.max(cur.score, score);
+      if (evidence) cur.evidence.add(evidence);
+      if (method) cur.fields.add(method);
+    } else {
+      host.ports.set(port, { score, evidence: new Set(evidence ? [evidence] : []), fields: new Set(method ? [method] : []) });
+    }
+  }
+
+  function addHostCandidate(acc, raw, source, opts) {
+    opts = opts || {};
+    if (typeof raw !== 'string' || !raw) return null;
+    let s = hostPartOf(raw);
+    let port = opts.port != null ? Number(opts.port) : null;
+    let viaString = false;
+    const m = /^(.+?):(\d{1,5})$/.exec(s);
+    if (m) { s = m[1]; port = Number(m[2]); viaString = true; }
+    s = s.replace(/\.$/, '').toLowerCase();
+    const mode = viaString ? 'loose' : (opts.mode || 'strict');
+    if (!hostAccepted(s, mode)) return null;
+    let host = acc.hosts.get(s);
+    if (!host) {
+      host = {
+        value: s, sources: new Set(), methods: new Set(), classes: new Set(),
+        ports: new Map(), jsonKeys: new Set(), flags: new Set()
+      };
+      acc.hosts.set(s, host);
+    }
+    host.sources.add(source);
+    if (opts.method) host.methods.add(opts.method);
+    if (opts.className) host.classes.add(opts.className);
+    if (opts.jsonKey) host.jsonKeys.add(opts.jsonKey);
+    if (opts.flag) host.flags.add(opts.flag);
+    if (port) addPortToHost(host, port, viaString ? 8 : 6, viaString ? 'به‌صورت host:port' : 'همراه هاست', opts.method);
+    return host;
+  }
+
+  function addKey(acc, der, source, opts) {
+    opts = opts || {};
+    const rsa = rsaFromDer(der);
+    if (!rsa || rsa.n.length < 64) return null;
+    const nHex = hex(rsa.n);
+    let k = acc.keys.get(nHex);
+    if (!k) {
+      k = {
+        n: rsa.n, e: rsa.e, nHex,
+        bits: rsa.n.length * 8,
+        pems: new Set(), sources: new Set(), methods: new Set(), classes: new Set(),
+        forms: new Set()
+      };
+      acc.keys.set(nHex, k);
+    }
+    if (opts.pem) k.pems.add(opts.pem);
+    k.sources.add(source);
+    if (opts.method) k.methods.add(opts.method);
+    if (opts.className) k.classes.add(opts.className);
+    k.forms.add(rsa.spki ? 'SPKI (BEGIN PUBLIC KEY)' : 'PKCS#1 (BEGIN RSA PUBLIC KEY)');
+    return k;
+  }
+
+  const PEM_RE = /-----BEGIN ([A-Z0-9 ]*PUBLIC KEY)-----([\s\S]{40,20000}?)-----END \1-----/g;
+
+  function scanPemText(text, source, acc, opts) {
+    opts = opts || {};
+    if (typeof text !== 'string' || text.indexOf('BEGIN') < 0) return 0;
+    let found = 0;
+    PEM_RE.lastIndex = 0;
+    let m;
+    while ((m = PEM_RE.exec(text)) !== null) {
+      const body = m[2].replace(/[\s\r\n]+/g, '');
+      const der = b64decode(body);
+      if (!der) continue;
+      const rsa = rsaFromDer(der);
+      if (!rsa) continue;
+      addKey(acc, der, source, Object.assign({ pem: m[0] }, opts));
+      found++;
+    }
+    return found;
+  }
+
+  function scanBase64Blobs(text, source, acc) {
+    if (typeof text !== 'string') return;
+    if (text.length < 300 || text.indexOf('MII') < 0) return;
+    const re = /MII[A-Za-z0-9+/]{250,4000}={0,2}/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const der = b64decode(m[0]);
+      if (!der) continue;
+      const rsa = rsaFromDer(der);
+      if (rsa) addKey(acc, der, source, {});
+    }
+  }
+
+  // ---------- dex instruction widths ----------
+  const WIDTH = new Uint8Array(256).fill(1);
+  [0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29, 0xfe, 0xff]
+    .forEach(o => { WIDTH[o] = 2; });
+  for (let o = 0x2d; o <= 0x3d; o++) WIDTH[o] = 2;
+  for (let o = 0x44; o <= 0x6d; o++) WIDTH[o] = 2;
+  for (let o = 0x90; o <= 0xaf; o++) WIDTH[o] = 2;
+  for (let o = 0xd0; o <= 0xe2; o++) WIDTH[o] = 2;
+  [0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c, 0xfc, 0xfd]
+    .forEach(o => { WIDTH[o] = 3; });
+  for (let o = 0x6e; o <= 0x72; o++) WIDTH[o] = 3;
+  for (let o = 0x74; o <= 0x78; o++) WIDTH[o] = 3;
+  WIDTH[0x18] = 5;
+  WIDTH[0xfa] = 4;
+  WIDTH[0xfb] = 4;
+
+  const IPUT_OPS = new Set([0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x67, 0x68, 0x69]);
+
+  function isPortField(n) { return /port/i.test(n) && !/support|import|export|report|portal|passport/i.test(n); }
+  function isHostField(n) { return /^(host|hostname|address|addr|ip|domain|endpoint)$/i.test(n) || /host/i.test(n); }
+
+  function uleb(b, p) {
+    let result = 0, shift = 0, by;
+    do { by = b[p++]; result += (by & 0x7f) * Math.pow(2, shift); shift += 7; } while (by & 0x80);
+    return [result, p];
+  }
+
+  // ---------- dex ----------
+  function analyzeDex(b, name, acc, onProgress) {
+    if (b.length < 112) return;
+    if (!(b[0] === 0x64 && b[1] === 0x65 && b[2] === 0x78 && b[3] === 0x0a)) return;
+
+    const stringIdsSize = u32(b, 0x38), stringIdsOff = u32(b, 0x3c);
+    const typeIdsSize = u32(b, 0x40), typeIdsOff = u32(b, 0x44);
+    const fieldIdsSize = u32(b, 0x50), fieldIdsOff = u32(b, 0x54);
+    const methodIdsSize = u32(b, 0x58), methodIdsOff = u32(b, 0x5c);
+    const classDefsSize = u32(b, 0x60), classDefsOff = u32(b, 0x64);
+
+    if (stringIdsOff + stringIdsSize * 4 > b.length) return;
+
+    const strings = new Array(stringIdsSize);
+    for (let i = 0; i < stringIdsSize; i++) {
+      const off = u32(b, stringIdsOff + i * 4);
+      if (off >= b.length) { strings[i] = ''; continue; }
+      let p = off;
+      while (p < b.length && (b[p] & 0x80)) p++;
+      p++;
+      strings[i] = decodeMutf8(b, p);
+    }
+    acc.stats.strings += stringIdsSize;
+
+    // type descriptors → dotted names, and the package prefixes we must not
+    // mistake for hostnames.
+    const classNames = new Array(typeIdsSize);
+    const pkgPrefixes = new Set();
+    for (let i = 0; i < typeIdsSize; i++) {
+      const desc = strings[u32(b, typeIdsOff + i * 4)] || '';
+      if (desc.length > 2 && desc[0] === 'L' && desc[desc.length - 1] === ';') {
+        const dotted = desc.slice(1, -1).replace(/\//g, '.');
+        classNames[i] = dotted;
+        const parts = dotted.split('.');
+        for (let j = 2; j <= parts.length; j++) pkgPrefixes.add(parts.slice(0, j).join('.'));
+      } else {
+        classNames[i] = desc;
+      }
+    }
+
+    const methodIds = new Array(methodIdsSize);
+    for (let i = 0; i < methodIdsSize; i++) {
+      const o = methodIdsOff + i * 8;
+      methodIds[i] = { classIdx: u16(b, o), nameIdx: u32(b, o + 4) };
+    }
+    const fieldIds = new Array(fieldIdsSize);
+    for (let i = 0; i < fieldIdsSize; i++) {
+      const o = fieldIdsOff + i * 8;
+      fieldIds[i] = { nameIdx: u32(b, o + 4) };
+    }
+    const fieldName = (fi) => {
+      const f = fieldIds[fi];
+      return f ? (strings[f.nameIdx] || '') : '';
+    };
+    const methodName = (mi) => {
+      const m = methodIds[mi];
+      if (!m) return '?';
+      const cls = classNames[m.classIdx] || '?';
+      return cls + '.' + (strings[m.nameIdx] || '?');
+    };
+    const classNameOf = (mi) => {
+      const m = methodIds[mi];
+      return m ? (classNames[m.classIdx] || '?') : '?';
+    };
+
+    // classify strings once
+    const interesting = new Map(); // string index -> {kind, value}
+    for (let i = 0; i < strings.length; i++) {
+      const s = strings[i];
+      if (!s) continue;
+      if (s.indexOf('BEGIN') >= 0 && /-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----/.test(s)) {
+        interesting.set(i, { kind: 'pem' });
+        continue;
+      }
+      if (s.length >= 300 && s.length <= 4200 && s.charCodeAt(0) === 77 && s.indexOf('MII') === 0) {
+        const der = b64decode(s);
+        if (der && rsaFromDer(der)) {
+          interesting.set(i, { kind: 'keyblob' });
+          continue;
+        }
+      }
+      if (s.length < 4 || s.length > 253) continue;
+      const hp = hostPartOf(s);
+      const m = /^(.+?):(\d{1,5})$/.exec(hp);
+      const hostOnly = (m ? m[1] : hp).toLowerCase();
+      if (pkgPrefixes.has(hostOnly)) continue;
+      if (!hostAccepted(hostOnly, m ? 'loose' : 'strict')) continue;
+      interesting.set(i, { kind: 'host', value: s });
+    }
+
+    // walk class defs → methods
+    let methodsWalked = 0;
+    for (let c = 0; c < classDefsSize; c++) {
+      const o = classDefsOff + c * 32;
+      if (o + 32 > b.length) break;
+      const classDataOff = u32(b, o + 24);
+      if (!classDataOff || classDataOff >= b.length) continue;
+      let p = classDataOff;
+      let sf, inf, dm, vm;
+      [sf, p] = uleb(b, p); [inf, p] = uleb(b, p); [dm, p] = uleb(b, p); [vm, p] = uleb(b, p);
+      for (let k = 0; k < sf + inf; k++) { let x; [x, p] = uleb(b, p); [x, p] = uleb(b, p); }
+      const direct = [];
+      let mi = 0;
+      for (let k = 0; k < dm; k++) {
+        let diff, accf, codeOff;
+        [diff, p] = uleb(b, p); [accf, p] = uleb(b, p); [codeOff, p] = uleb(b, p);
+        mi += diff;
+        if (codeOff) direct.push([mi, codeOff]);
+      }
+      const virtual = [];
+      mi = 0;
+      for (let k = 0; k < vm; k++) {
+        let diff, accf, codeOff;
+        [diff, p] = uleb(b, p); [accf, p] = uleb(b, p); [codeOff, p] = uleb(b, p);
+        mi += diff;
+        if (codeOff) virtual.push([mi, codeOff]);
+      }
+      const all = direct.concat(virtual);
+
+      if (!interesting.size) break;
+
+      for (const [methodIdx, codeOff] of all) {
+        if (codeOff + 16 > b.length) continue;
+        const insnsSize = u32(b, codeOff + 12);
+        const insnsStart = codeOff + 16;
+        if (insnsSize === 0 || insnsStart + insnsSize * 2 > b.length) continue;
+        methodsWalked++;
+
+        const strSites = [];
+        const lits = [];     // {p, reg, value}
+        const puts = [];     // {p, reg, field, object}
+        let sawInteresting = false;
+
+        for (let q = 0; q < insnsSize;) {
+          const off = insnsStart + q * 2;
+          const unit = u16(b, off);
+          const op = unit & 0xff;
+          if (op === 0x1a) {
+            const idx = u16(b, off + 2);
+            if (interesting.has(idx)) { strSites.push({ idx, p: q, reg: (unit >> 8) & 0xff }); sawInteresting = true; }
+          } else if (op === 0x1b) {
+            const idx = u32(b, off + 2);
+            if (interesting.has(idx)) { strSites.push({ idx, p: q, reg: (unit >> 8) & 0xff }); sawInteresting = true; }
+          } else if (op === 0x12) {
+            let v = (unit >> 12) & 0xf;
+            if (v & 8) v -= 16;
+            lits.push({ p: q, reg: (unit >> 8) & 0xf, value: v });
+          } else if (op === 0x13) {
+            lits.push({ p: q, reg: (unit >> 8) & 0xff, value: (u16(b, off + 2) << 16) >> 16 });
+          } else if (op === 0x14) {
+            lits.push({ p: q, reg: (unit >> 8) & 0xff, value: i32(b, off + 2) });
+          } else if (IPUT_OPS.has(op)) {
+            const fi = u16(b, off + 2);
+            const fn = fieldName(fi);
+            if (fn && (isPortField(fn) || isHostField(fn))) {
+              puts.push({ p: q, reg: (unit >> 8) & 0xf, field: fn, object: (op === 0x5b || op === 0x69) });
+            }
+          }
+          q += WIDTH[op] || 1;
+        }
+
+        if (!sawInteresting) continue;
+
+        const mname = methodName(methodIdx);
+        const cname = classNameOf(methodIdx);
+
+        for (const site of strSites) {
+          const info = interesting.get(site.idx);
+          const sVal = strings[site.idx];
+
+          if (info.kind === 'pem') {
+            scanPemText(sVal, name, acc, { method: mname, className: cname });
+            continue;
+          }
+          if (info.kind === 'keyblob') {
+            scanBase64Blobs(sVal, name, acc);
+            continue;
+          }
+
+          const host = addHostCandidate(acc, info.value, name, { method: mname, className: cname });
+          if (!host) continue;
+
+          // host assigned to a field?  const-string vX → iput-object vX, ...
+          for (const put of puts) {
+            if (put.object && put.reg === site.reg && put.p > site.p && put.p - site.p < 40) {
+              host.flags.add('مستقیماً روی فیلد «' + put.field + '» نوشته می‌شود');
+            }
+          }
+
+          // port: a literal written into the same register that is then
+          // stored into a field named *port* is the strongest evidence.
+          for (const put of puts) {
+            if (!isPortField(put.field) || put.p <= site.p) continue;
+            const pool = lits.filter(l => l.value > 0 && l.value < 65536 && l.p < put.p && put.p - l.p < 400);
+            const exact = pool.filter(l => l.reg === put.reg).sort((a, b) => b.p - a.p).slice(0, 2);
+            if (exact.length) {
+              for (const l of exact) {
+                addPortToHost(host, l.value, 10, 'ثابتِ همان ثبات که در فیلد ' + put.field + ' نوشته می‌شود', mname);
+              }
+            } else {
+              const near = pool.sort((a, b) => b.p - a.p).slice(0, 2);
+              for (const l of near) {
+                addPortToHost(host, l.value, 3, 'ثابت نزدیک فیلد ' + put.field, mname);
+              }
+            }
+          }
+        }
+      }
+    }
+    acc.stats.methods += methodsWalked;
+  }
+
+  // ---------- AndroidManifest (binary XML) ----------
+  function readStringPool(b, start) {
+    const count = u32(b, start + 8);
+    const flags = u32(b, start + 16);
+    const stringsStart = u32(b, start + 20);
+    const utf8 = (flags & 0x100) !== 0;
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const off = u32(b, start + 28 + i * 4);
+      let q = start + stringsStart + off;
+      if (q >= b.length) { out[i] = ''; continue; }
+      if (utf8) {
+        let n1 = b[q++]; if (n1 & 0x80) n1 = ((n1 & 0x7f) << 8) | b[q++];
+        let n2 = b[q++]; if (n2 & 0x80) n2 = ((n2 & 0x7f) << 8) | b[q++];
+        out[i] = decodeMutf8(b, q, Math.min(q + n2, b.length));
+      } else {
+        let n = u16(b, q); q += 2;
+        if (n & 0x8000) { n = ((n & 0x7fff) << 16) | u16(b, q); q += 2; }
+        const codes = [];
+        for (let k = 0; k < n; k++) { codes.push(u16(b, q)); q += 2; }
+        out[i] = fromCodes(codes);
+      }
+    }
+    return out;
+  }
+
+  function parseManifest(b) {
+    try {
+      if (u16(b, 0) !== 0x0003) return null;
+      const total = u32(b, 4) || b.length;
+      let p = 8;
+      let strings = null;
+      const starts = [];
+      while (p + 8 <= Math.min(total, b.length)) {
+        const type = u16(b, p), size = u32(b, p + 4);
+        if (size <= 0) break;
+        if (type === 0x0001 && !strings) strings = readStringPool(b, p);
+        if (type === 0x0102) starts.push(p);
+        p += size;
+      }
+      if (!strings) return null;
+      const out = { package: null, versionName: null, versionCode: null, minSdk: null, targetSdk: null };
+      for (const start of starts) {
+        const nameIdx = i32(b, start + 20);
+        if (nameIdx < 0 || nameIdx >= strings.length) continue;
+        const tagName = strings[nameIdx];
+        if (tagName !== 'manifest' && tagName !== 'uses-sdk') continue;
+        const attrStart = u16(b, start + 24);
+        const attrSize = u16(b, start + 26) || 20;
+        const attrCount = u16(b, start + 28);
+        const base = start + 16 + attrStart;
+        const attrs = {};
+        for (let i = 0; i < attrCount; i++) {
+          const a = base + i * attrSize;
+          if (a + 20 > b.length) break;
+          const an = i32(b, a + 4);
+          const raw = i32(b, a + 8);
+          const dt = b[a + 15];
+          const data = u32(b, a + 16);
+          const key = an >= 0 && an < strings.length ? strings[an] : '';
+          if (!key) continue;
+          let value = null;
+          if (dt === 0x03) value = data < strings.length ? strings[data] : null;
+          else if (dt === 0x10 || dt === 0x11) value = data;
+          else if (raw >= 0 && raw < strings.length) value = strings[raw];
+          attrs[key] = value;
+        }
+        if (tagName === 'manifest') {
+          out.package = attrs.package || null;
+          out.versionName = attrs.versionName != null ? attrs.versionName : null;
+          out.versionCode = attrs.versionCode != null ? attrs.versionCode : null;
+        } else {
+          out.minSdk = attrs.minSdkVersion != null ? attrs.minSdkVersion : out.minSdk;
+          out.targetSdk = attrs.targetSdkVersion != null ? attrs.targetSdkVersion : out.targetSdk;
+        }
+      }
+      return out;
+    } catch (err) { /* ignore */ }
+    return null;
+  }
+
+  // ---------- JSON configs ----------
+  const JSON_HOST_KEY = /(^|[._-])(host|hostname|address|addr|ip|server|domain|endpoint|hosts|servers|url)([._-]|$)/i;
+
+  function walkJson(value, path, source, acc) {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) walkJson(value[i], path + '[' + i + ']', source, acc);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    const keys = Object.keys(value);
+    const hostsHere = [];
+    const portsHere = [];
+    for (const k of keys) {
+      const v = value[k];
+      if (typeof v === 'string' && JSON_HOST_KEY.test(k)) {
+        const h = addHostCandidate(acc, v, source, {
+          mode: 'json',
+          jsonKey: (path ? path + '.' : '') + k,
+          flag: 'از فایل پیکربندی JSON'
+        });
+        if (h) hostsHere.push(h);
+      } else if (typeof v === 'number' && /port/i.test(k)) {
+        portsHere.push(v);
+      }
+    }
+    // pair only within the same object, never across siblings
+    if (hostsHere.length && portsHere.length) {
+      for (const h of hostsHere) {
+        for (const p of portsHere) addPortToHost(h, p, 7, 'از فیلد port در همان آبجکت JSON');
+      }
+    }
+    for (const k of keys) walkJson(value[k], path ? path + '.' + k : k, source, acc);
+  }
+
+  function scanJsonText(text, source, acc) {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (err) { return false; }
+    walkJson(parsed, '', source, acc);
+    return true;
+  }
+
+  // ---------- binary scans ----------
+  function findAscii(b, needle, from) {
+    const first = needle.charCodeAt(0);
+    const max = b.length - needle.length;
+    for (let i = Math.max(0, from); i <= max; i++) {
+      if (b[i] !== first) continue;
+      let ok = true;
+      for (let j = 1; j < needle.length; j++) {
+        if (b[i + j] !== needle.charCodeAt(j)) { ok = false; break; }
+      }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
+  function scanBinary(b, source, acc) {
+    const markers = ['-----BEGIN RSA PUBLIC KEY-----', '-----BEGIN PUBLIC KEY-----'];
+    for (const marker of markers) {
+      let at = 0;
+      for (;;) {
+        at = findAscii(b, marker, at);
+        if (at < 0) break;
+        const label = marker.indexOf('RSA') >= 0 ? 'RSA PUBLIC KEY' : 'PUBLIC KEY';
+        const endMark = '-----END ' + label + '-----';
+        const endAt = findAscii(b, endMark, at + marker.length);
+        const stop = endAt < 0 ? Math.min(at + 8000, b.length) : Math.min(endAt + endMark.length, b.length);
+        scanPemText(latin1(b, at, stop), source, acc);
+        at = stop;
+      }
+    }
+    // ip:port pairs embedded as plain text in a shared object
+    const chunk = 1 << 20;
+    const re = /(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}(?!\d)/g;
+    for (let off = 0; off < b.length; off += chunk) {
+      const to = Math.min(off + chunk + 64, b.length);
+      const text = latin1(b, off, to);
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        addHostCandidate(acc, m[0], source, { flag: 'رشتهٔ ثابت در کتابخانه بومی' });
+      }
+      if (to >= b.length) break;
+    }
+  }
+
+  // ---------- generic text ----------
+  const TEXT_RE = /\.(json|txt|xml|properties|conf|cfg|ini|yaml|yml|csv|html|js|md|pem|key|pub)$/i;
+  const BINARY_EXT = /\.(bin|dat|ttf|otf|woff2?|png|jpg|jpeg|webp|gif|mp3|ogg|mp4|webm|zip|so|dex|arsc|xml|png)$/i;
+
+  function isTextEntry(e) {
+    if (/^assets\//.test(e.name) && !BINARY_EXT.test(e.name) && e.usize < 3_000_000) return true;
+    if (/^res\/raw\//.test(e.name) && !BINARY_EXT.test(e.name)) return true;
+    return TEXT_RE.test(e.name) && e.usize < 3_000_000;
+  }
+
+  // ---------- orchestrator ----------
+  async function scanApk(bytes, opts) {
+    opts = opts || {};
+    if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
+    const acc = newAcc();
+    const entries = listZip(bytes);
+    const report = {
+      file: { size: bytes.length, entries: entries.length, name: opts.name || null },
+      build: null,
+      keys: [],
+      hosts: [],
+      otherAddresses: [],
+      warnings: [],
+      stats: {}
+    };
+    const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
+
+    const manEntry = entries.find(e => e.name === 'AndroidManifest.xml');
+    if (manEntry) {
+      try { report.build = parseManifest(await readEntry(bytes, manEntry)); } catch (err) { /* ignore */ }
+    }
+
+    const dexEntries = entries.filter(e => /(^|\/)classes[0-9]*\.dex$/.test(e.name));
+    for (let i = 0; i < dexEntries.length; i++) {
+      onProgress('dex', i + 1, dexEntries.length, dexEntries[i].name);
+      try {
+        const data = await readEntry(bytes, dexEntries[i]);
+        acc.stats.inflated += data.length;
+        analyzeDex(data, dexEntries[i].name, acc, onProgress);
+        acc.stats.dexes++;
+        acc.stats.entries++;
+      } catch (err) {
+        report.warnings.push(dexEntries[i].name + ': ' + err.message);
+      }
+    }
+
+    const otherEntries = entries.filter(e => !/(^|\/)classes[0-9]*\.dex$/.test(e.name));
+    let scanned = 0;
+    for (const e of otherEntries) {
+      if (e.usize > 64 * 1024 * 1024) continue;
+      let kind = null;
+      if (e.name === 'resources.arsc') kind = 'arsc';
+      else if (/^lib\/.+\/lib.*\.so$/.test(e.name)) kind = 'so';
+      else if (isTextEntry(e)) kind = 'text';
+      if (!kind) continue;
+      if (kind === 'so' && opts.scanNative === false) continue;
+      if (kind === 'so' && opts._soSeen && opts._soSeen.has(e.name.replace(/^lib\/[^/]+\//, ''))) continue;
+
+      try {
+        onProgress('scan', scanned + 1, otherEntries.length, e.name);
+        const data = await readEntry(bytes, e);
+        acc.stats.inflated += data.length;
+        acc.stats.entries++;
+        if (kind === 'so') {
+          opts._soSeen = opts._soSeen || new Set();
+          opts._soSeen.add(e.name.replace(/^lib\/[^/]+\//, ''));
+          scanBinary(data, e.name, acc);
+        } else if (kind === 'arsc') {
+          scanBinary(data, e.name, acc);
+        } else {
+          const text = new TextDecoder('utf-8', { fatal: false }).decode(data);
+          scanPemText(text, e.name, acc);
+          scanBase64Blobs(text, e.name, acc);
+          if (/^\s*[\[{]/.test(text)) scanJsonText(text, e.name, acc);
+          scanPlainHosts(text, e.name, acc);
+        }
+        scanned++;
+      } catch (err) {
+        report.warnings.push(e.name + ': ' + err.message);
+      }
+    }
+
+    // ---- final report ----
+    const keyClasses = new Set();
+    for (const k of acc.keys.values()) for (const c of k.classes) keyClasses.add(c);
+
+    for (const k of acc.keys.values()) {
+      const fp = tgFingerprint(k.n, k.e);
+      const der = derFromRsa(k);
+      const inDex = Array.from(k.sources).some(s => /\.dex$/.test(s));
+      const inSo = Array.from(k.sources).some(s => /\.so$/.test(s));
+      report.keys.push({
+        origin: inDex && inSo ? 'dex+so' : inSo ? 'so' : 'dex',
+        bits: k.bits,
+        fingerprint: fp.hex,
+        fingerprintDec: fp.dec,
+        nHex: k.nHex,
+        eHex: hex(k.e),
+        exponent: parseInt(hex(k.e), 16),
+        sha1: hex(sha1(der)),
+        sha256: hex(sha256(der)),
+        forms: Array.from(k.forms),
+        pem: Array.from(k.pems)[0] || pkcs1Pem(k),
+        base64: base64Of(k.n, k.e),
+        sources: Array.from(k.sources),
+        methods: Array.from(k.methods),
+        classes: Array.from(k.classes)
+      });
+    }
+    // a key referenced from app code is the one this build actually talks
+    // with; keys that only exist inside a shared object are usually leftovers
+    report.keys.sort((a, b) =>
+      (b.classes.length ? 1 : 0) - (a.classes.length ? 1 : 0) || b.bits - a.bits);
+
+    const hostsOut = [];
+    for (const h of acc.hosts.values()) {
+      const keyLinked = Array.from(h.classes).some(c => keyClasses.has(c));
+      const ports = Array.from(h.ports.entries())
+        .map(([port, info]) => ({ port, score: info.score, evidence: Array.from(info.evidence), methods: Array.from(info.fields) }))
+        .sort((a, b) => b.score - a.score || a.port - b.port);
+      // Two register-exact candidates means the port sits behind a branch
+      // (e.g. a dev-flavor conditional); only one is taken at runtime.
+      const ambiguous = ports.filter(p => p.score >= 10).length > 1;
+      let score = 0;
+      if (keyLinked) score += 10;
+      if (ports.length) score += Math.min(6, Math.max.apply(null, ports.map(p => p.score)));
+      if (isIpv4(h.value)) score += 3;
+      if (h.flags.has('از فایل پیکربندی JSON')) score += 4;
+      if (Array.from(h.flags).some(f => f.indexOf('فیلد «') >= 0)) score += 2;
+      if (h.value === 'localhost') score -= 5;
+      hostsOut.push({
+        host: h.value,
+        score,
+        keyLinked,
+        ambiguous,
+        ports,
+        sources: Array.from(h.sources),
+        methods: Array.from(h.methods),
+        classes: Array.from(h.classes),
+        jsonKeys: Array.from(h.jsonKeys),
+        flags: Array.from(h.flags)
+      });
+    }
+    hostsOut.sort((a, b) => b.score - a.score || a.host.localeCompare(b.host));
+    report.hosts = hostsOut;
+
+    report.stats = {
+      dexes: acc.stats.dexes,
+      strings: acc.stats.strings,
+      methods: acc.stats.methods,
+      entriesScanned: acc.stats.entries,
+      bytesInflated: acc.stats.inflated,
+      elapsedMs: Date.now() - acc.stats.start
+    };
+    if (!report.keys.length) {
+      report.warnings.push('کلید عمومی در dex/assets پیدا نشد. اگر بیلد کلید را داخل lib*.so نگه می‌دارد، گزینهٔ بررسی کتابخانه‌های بومی را روشن کنید.');
+    }
+    return report;
+  }
+
+  function scanPlainHosts(text, source, acc) {
+    const re = /\b(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}\b|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+\.?[a-z]{2,24}:\d{2,5}\b/g;
+    let m;
+    let guard = 0;
+    while ((m = re.exec(text)) !== null && guard++ < 2000) {
+      addHostCandidate(acc, m[0], source, { flag: 'رشتهٔ host:port در فایل متنی' });
+    }
+  }
+
+  // ---------- encoding helpers ----------
+  function derLen(len) {
+    if (len < 0x80) return [len];
+    const bytes = [];
+    let n = len;
+    while (n > 0) { bytes.unshift(n & 0xff); n >>>= 8; }
+    return [0x80 | bytes.length].concat(bytes);
+  }
+
+  function derTlv(tag, body) {
+    return [tag].concat(derLen(body.length), Array.from(body));
+  }
+
+  function intBody(u) {
+    const t = trimZeros(u);
+    const body = t[0] & 0x80 ? new Uint8Array([0].concat(Array.from(t))) : t;
+    return body;
+  }
+
+  function derFromRsa(k) {
+    const n = intBody(k.n || k.nBytes);
+    const e = intBody(k.e);
+    const inner = derTlv(0x02, n).concat(derTlv(0x02, e));
+    return new Uint8Array(derTlv(0x30, inner));
+  }
+
+  function pkcs1Pem(k) {
+    const der = derFromRsa(k);
+    return '-----BEGIN RSA PUBLIC KEY-----\n' + wrapB64(base64Str(der)) + '\n-----END RSA PUBLIC KEY-----';
+  }
+
+  function base64Str(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i += 3) {
+      const a = u8[i], b = u8[i + 1], c = u8[i + 2];
+      s += 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[a >> 2];
+      s += 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[((a & 3) << 4) | ((b || 0) >> 4)];
+      s += b === undefined ? '=' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[((b & 15) << 2) | ((c || 0) >> 6)];
+      s += c === undefined ? '=' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[c & 63];
+    }
+    return s;
+  }
+
+  function wrapB64(s) {
+    const lines = [];
+    for (let i = 0; i < s.length; i += 64) lines.push(s.slice(i, i + 64));
+    return lines.join('\n');
+  }
+
+  function base64Of(n, e) {
+    return wrapB64(base64Str(derFromRsa({ n, e })));
+  }
+
+  return {
+    scanApk,
+    parseManifest,
+    // internals that the page uses for small helpers
+    tgFingerprint,
+    hex,
+    sha1,
+    sha256,
+    rsaFromDer,
+    b64decode,
+    pkcs1Pem,
+    base64Str,
+    wrapB64,
+    version: 1
+  };
+})();
+
+if (typeof window !== 'undefined') window.ApkScanner = ApkScanner;
+if (typeof globalThis !== 'undefined' && typeof globalThis.ApkScanner === 'undefined') globalThis.ApkScanner = ApkScanner;
+</script>
+
+<script>
+(function () {
+  'use strict';
+  const S = window.ApkScanner;
+  const $ = (id) => document.getElementById(id);
+  const out = $('out');
+  const status = $('status');
+  const drop = $('drop');
+  const fileInput = $('file');
+  const scanNative = $('scanNative');
+
+  function h(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    if (attrs) {
+      for (const k in attrs) {
+        if (k === 'class') n.className = attrs[k];
+        else if (k === 'text') n.textContent = attrs[k];
+        else if (k === 'dir') n.dir = attrs[k];
+        else if (k.startsWith('on')) n.addEventListener(k.slice(2), attrs[k]);
+        else n.setAttribute(k, attrs[k]);
+      }
+    }
+    for (const kid of kids) {
+      if (kid == null) continue;
+      n.append(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+    }
+    return n;
+  }
+
+  function fmtBytes(n) {
+    if (n > 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    if (n > 1024) return (n / 1024).toFixed(0) + ' KB';
+    return n + ' B';
+  }
+
+  function chip(score) {
+    if (score >= 8) return h('span', { class: 'chip hi', text: 'اطمینان بالا' });
+    if (score >= 4) return h('span', { class: 'chip mid', text: 'محتمل' });
+    return h('span', { class: 'chip lo', text: 'ضعیف' });
+  }
+
+  async function copyText(text, btn) {
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = 'کپی شد';
+    } catch (err) {
+      const ta = h('textarea', { style: 'position:fixed;opacity:0' });
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      try { document.execCommand('copy'); btn.textContent = 'کپی شد'; }
+      catch (e) { btn.textContent = 'کپی نشد'; }
+      ta.remove();
+    }
+    setTimeout(() => { btn.textContent = 'کپی'; }, 1400);
+  }
+
+  function copyButton(text) {
+    const b = h('button', { class: 'small', text: 'کپی', onclick: () => copyText(text, b) });
+    return b;
+  }
+
+  function render(report, fileName) {
+    out.replaceChildren();
+
+    // ---- build ----
+    const kv = h('div', { class: 'kv' });
+    const b = report.build || {};
+    const add = (k, v) => {
+      if (v == null || v === '') return;
+      kv.append(h('div', { class: 'k', text: k }), h('div', { class: 'mono', text: String(v) }));
+    };
+    add('فایل', fileName);
+    add('حجم', fmtBytes(report.file.size) + ' — ' + report.file.entries + ' ورودی');
+    add('پکیج', b.package);
+    add('نسخه', b.versionName);
+    add('versionCode', b.versionCode);
+    add('minSdk / targetSdk', (b.minSdk != null ? b.minSdk : '?') + ' / ' + (b.targetSdk != null ? b.targetSdk : '?'));
+    add('اسکن', report.stats.dexes + ' dex، ' + Math.round(report.stats.strings / 1000) + 'k رشته، ' + Math.round(report.stats.bytesInflated / (1024 * 1024)) + ' MB بازشده، ' + report.stats.elapsedMs + ' ms');
+
+    out.append(h('div', { class: 'panel' },
+      h('h2', { text: 'بیلد' }),
+      kv
+    ));
+
+    // ---- keys ----
+    const keyPanel = h('div', { class: 'panel' },
+      h('h2', { text: report.keys.length ? 'کلیدهای RSA (' + report.keys.length + ')' : 'کلید RSA' })
+    );
+    if (!report.keys.length) {
+      keyPanel.append(h('div', { class: 'warnbox', text: 'کلیدی پیدا نشد.' }));
+    }
+    for (const k of report.keys) {
+      const card = h('div', { class: 'keycard' });
+      card.append(h('div', { class: 'title' },
+        h('b', { text: 'RSA ' + k.bits + ' بیت' }),
+        h('span', { class: 'chip hi mono', text: 'fingerprint ' + k.fingerprint }),
+        h('span', { class: 'chip ' + (k.origin === 'so' ? 'lo' : 'hi'), text: k.origin === 'so' ? 'فقط در .so' : k.origin === 'dex+so' ? 'dex + .so' : 'از dex' }),
+        h('span', { class: 'muted small', text: 'e = ' + k.exponent })
+      ));
+      if (k.origin === 'so') {
+        card.append(h('div', { class: 'muted small', style: 'margin:-4px 0 10px',
+          text: 'کد اپلیکیشن به این کلید ارجاعی ندارد؛ معمولاً کلید قدیمی تلگرام است که داخل libtgnet مانده.' }));
+      }
+
+      const meta = h('div', { class: 'kv' });
+      const addM = (key, val) => {
+        if (!val) return;
+        meta.append(h('div', { class: 'k', text: key }), h('div', { class: 'mono small', text: val }));
+      };
+      addM('قالب', k.forms.join(' , '));
+      addM('دیده‌شده در', k.sources.join(', '));
+      if (k.classes.length) addM('کلاس', k.classes.join(', '));
+      if (k.methods.length) addM('متدها', k.methods.slice(0, 6).join(', ') + (k.methods.length > 6 ? ' …' : ''));
+      addM('SHA-256', k.sha256);
+      addM('SHA-1', k.sha1);
+      addM('fingerprint (dec)', k.fingerprintDec);
+      card.append(meta);
+
+      const pemRow = h('div', { class: 'row', style: 'margin-top:12px' },
+        h('div', { class: 'grow muted small', text: 'PEM' }),
+        copyButton(k.pem)
+      );
+      card.append(pemRow);
+      card.append(h('pre', { text: k.pem }));
+
+      const b64details = h('details', null,
+        h('summary', { text: 'فقط base64 (بدون هدر PEM)' }),
+        h('pre', { text: k.base64 })
+      );
+      card.append(b64details);
+      keyPanel.append(card);
+    }
+    out.append(keyPanel);
+
+    // ---- servers ----
+    const interestingHosts = report.hosts.filter(x => x.ports.length || x.keyLinked || x.jsonKeys.length || x.flags.length);
+    const weak = report.hosts.filter(x => !interestingHosts.includes(x));
+
+    const serverPanel = h('div', { class: 'panel' },
+      h('h2', { text: 'سرور و پورت' })
+    );
+
+    if (!interestingHosts.length) {
+      serverPanel.append(h('div', { class: 'warnbox', text: 'آدرس سرور مشخصی پیدا نشد. اگر سرور از config سروری می‌آید، ممکن است در بیلد نباشد.' }));
+    } else {
+      const tbl = h('table', null,
+        h('thead', null, h('tr', null,
+          h('th', { text: 'آدرس' }),
+          h('th', { text: 'پورت' }),
+          h('th', { text: 'وضعیت' }),
+          h('th', { text: 'شاهد' })
+        ))
+      );
+      const tbody = h('tbody');
+      for (const srv of interestingHosts.slice(0, 40)) {
+        const portText = srv.ports.length
+          ? srv.ports.map(p => p.port + (p.score >= 10 ? '' : ' ?')).join('  ')
+          : '—';
+        const evidence = [];
+        if (srv.ports.length) {
+          const top = srv.ports[0];
+          if (top.evidence.length) evidence.push(top.evidence[0]);
+          if (top.methods.length) evidence.push('متد: ' + top.methods[0]);
+        }
+        if (srv.keyLinked) evidence.push('همان کلاسی که کلید RSA را دارد');
+        if (srv.ambiguous) evidence.push('چند ثابت روی همان فیلد (شاخهٔ شرطی) — مقدار واقعی در زمان اجرا انتخاب می‌شود');
+        if (srv.classes.length) evidence.push('کلاس: ' + srv.classes[0]);
+        if (srv.jsonKeys.length) evidence.push('کلید JSON: ' + srv.jsonKeys[0]);
+        tbody.append(h('tr', null,
+          h('td', null, h('div', { class: 'host', text: srv.host })),
+          h('td', null, h('div', { class: 'portlist', text: portText })),
+          h('td', null, chip(srv.score)),
+          h('td', null, h('div', { class: 'small muted', text: evidence.join(' • ') }))
+        ));
+      }
+      tbl.append(tbody);
+      serverPanel.append(h('div', { class: 'scroll' }, tbl));
+      if (interestingHosts.some(s => s.ports.length)) {
+        serverPanel.append(h('div', { class: 'muted small', style: 'margin-top:10px',
+          text: 'پورت بدون علامت «?» یعنی ثابتی که دقیقاً در همان ثبتی نوشته می‌شود که به فیلد port می‌رود؛ «?» یعنی کاندید نزدیک ولی قطعی نیست.' }));
+      }
+    }
+
+    if (weak.length) {
+      const list = h('div', { class: 'scroll mono small', dir: 'ltr' });
+      for (const w of weak.slice(0, 120)) list.append(h('div', { text: w.host }));
+      serverPanel.append(h('details', null,
+        h('summary', { text: 'رشته‌های شبیه آدرس، بدون شاهد (' + weak.length + ')' }),
+        list
+      ));
+    }
+    out.append(serverPanel);
+
+    // ---- warnings ----
+    if (report.warnings.length) {
+      const p = h('div', { class: 'panel dim' }, h('h2', { text: 'هشدارها' }));
+      for (const w of report.warnings.slice(0, 20)) p.append(h('div', { class: 'small warnbox', text: w }));
+      out.append(p);
+    }
+
+    // ---- export ----
+    const json = JSON.stringify(report, null, 2);
+    const exportPanel = h('div', { class: 'panel' },
+      h('div', { class: 'row' },
+        h('div', { class: 'grow muted small', text: 'خروجی کامل به‌صورت JSON' }),
+        copyButton(json),
+        (() => {
+          const a = h('a', { href: URL.createObjectURL(new Blob([json], { type: 'application/json' })), download: 'apk-inspect.json' });
+          a.append(h('button', { class: 'primary', text: 'دانلود JSON' }));
+          return a;
+        })()
+      ),
+      h('details', null,
+        h('summary', { text: 'نمایش JSON' }),
+        h('pre', { text: json.length > 20000 ? json.slice(0, 20000) + '\n…' : json })
+      )
+    );
+    out.append(exportPanel);
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    out.replaceChildren();
+    status.textContent = 'خواندن فایل…';
+    const t0 = performance.now();
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const report = await S.scanApk(buf, {
+        name: file.name,
+        scanNative: scanNative.checked,
+        onProgress: (stage, i, total, name) => {
+          if (stage === 'dex') status.textContent = 'تحلیل ' + name + ' (' + i + '/' + total + ')…';
+          else status.textContent = 'بررسی ' + name;
+        }
+      });
+      status.textContent = 'تمام شد در ' + Math.round(performance.now() - t0) + ' ms — ' +
+        report.keys.length + ' کلید، ' + report.hosts.length + ' آدرس.';
+      render(report, file.name);
+    } catch (err) {
+      status.textContent = 'خطا: ' + (err && err.message ? err.message : String(err));
+      status.className = 'err grow';
+      console.error(err);
+    }
+  }
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files[0]) handleFile(fileInput.files[0]);
+  });
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+})();
+</script>
+</body>
+</html>

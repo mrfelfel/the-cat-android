@@ -13776,7 +13776,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         SpannableStringBuilder ssb = new SpannableStringBuilder();
                         if (ton_balance > 0) {
                             if (ton_balance / 1_000_000_000.0 > 1000.0) {
-                                ssb.append("TON ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
+                                ssb.append("Moto ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
                             } else {
                                 DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
                                 symbols.setDecimalSeparator('.');
@@ -13784,7 +13784,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 formatterTON.setMinimumFractionDigits(2);
                                 formatterTON.setMaximumFractionDigits(3);
                                 formatterTON.setGroupingUsed(false);
-                                ssb.append("TON ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
+                                ssb.append("Moto ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
                             }
                         }
                         if (stars_balance.amount > 0) {
@@ -13804,7 +13804,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         SpannableStringBuilder ssb = new SpannableStringBuilder();
                         if (ton_balance > 0) {
                             if (ton_balance / 1_000_000_000.0 > 1000.0) {
-                                ssb.append("TON ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
+                                ssb.append("Moto ").append(AndroidUtilities.formatWholeNumber((int) (ton_balance / 1_000_000_000.0), 0));
                             } else {
                                 DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
                                 symbols.setDecimalSeparator('.');
@@ -13812,7 +13812,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 formatterTON.setMinimumFractionDigits(2);
                                 formatterTON.setMaximumFractionDigits(3);
                                 formatterTON.setGroupingUsed(false);
-                                ssb.append("TON ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
+                                ssb.append("Moto ").append(formatterTON.format(ton_balance / 1_000_000_000.0));
                             }
                         }
                         textCell.setTextAndValueAndIcon(getString(R.string.BotBalanceTON), ChannelMonetizationLayout.replaceTON(StarsIntroActivity.replaceStarsWithPlain(ssb, .7f), textCell.getTextView().getPaint()), R.drawable.outline_gram_24, true);

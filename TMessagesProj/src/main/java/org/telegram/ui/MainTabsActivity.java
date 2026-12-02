@@ -89,20 +89,30 @@ import me.vkryl.android.animator.FactorAnimator;
 
 public class MainTabsActivity extends ViewPagerActivity implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
 
-    public static final int TABS_COUNT = 4;
+    public static final int TABS_COUNT = 5;
     private static final int POSITION_CHATS = 0;
     private static final int POSITION_CONTACTS = 1;
-    private static final int POSITION_CALLS_OR_SETTINGS = 2;
-    private static final int POSITION_PROFILE = 3;
+    private static final int POSITION_CAT = 2;
+    private static final int POSITION_CALLS_OR_SETTINGS = 3;
+    private static final int POSITION_PROFILE = 4;
 
     private static final int INDEX_CHATS = 0;
     private static final int INDEX_CONTACTS = 1;
-    private static final int INDEX_SETTINGS = 2;
-    private static final int INDEX_CALLS = 3;
-    private static final int INDEX_PROFILE = 4;
+    private static final int INDEX_CAT = 2;
+    private static final int INDEX_SETTINGS = 3;
+    private static final int INDEX_CALLS = 4;
+    private static final int INDEX_PROFILE = 5;
 
+    // Settings and Calls share one page, so the index list has one more
+    // entry than there are pages: both map to the same position.
     private static int indexToPosition(int index) {
-        return index > 2 ? index - 1 : index;
+        if (index <= INDEX_CAT) {
+            return index;
+        }
+        if (index == INDEX_SETTINGS || index == INDEX_CALLS) {
+            return POSITION_CALLS_OR_SETTINGS;
+        }
+        return POSITION_PROFILE;
     }
 
     private static final int ANIMATOR_ID_TABS_VISIBLE = 0;
@@ -308,11 +318,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView = new MainTabsLayout(context, resourceProvider);
         tabsView.setClipChildren(false);
         tabsView.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4));
-        tabsView.setMaxWidth(dp(328 + DialogsActivity.MAIN_TABS_MARGIN * 2));
+        tabsView.setMaxWidth(mainTabsMaxWidth());
 
-        tabs = new GlassTabView[5];
+        tabs = new GlassTabView[6];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
         tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
+        tabs[INDEX_CAT] = GlassTabView.createCircleTab(context, resourceProvider, GlassTabView.TabAnimation.CAT, R.string.CatTab);
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
@@ -323,6 +334,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         tabsView.addTabToIgnoreClick(tabs[INDEX_CHATS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CONTACTS]);
+        tabsView.addTabToIgnoreClick(tabs[INDEX_CAT]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_PROFILE]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CALLS]);
 
@@ -785,6 +797,16 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         return TABS_COUNT;
     }
 
+    /** The Cat page paints its own dark header; every other tab follows the theme. */
+    @Override
+    public boolean isLightStatusBar() {
+        final BaseFragment fragment = getCurrentVisibleFragment();
+        if (fragment instanceof CatWebFragment) {
+            return false;
+        }
+        return super.isLightStatusBar();
+    }
+
     @Override
     protected int getStartPosition() {
         return POSITION_CHATS;
@@ -794,6 +816,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        // A page's own sheet and its own history go first; back must not leave
+        // the tab while the html router can still step back.
+        final BaseFragment visible = getCurrentVisibleFragment();
+        if (invoked && visible instanceof CatWebFragment
+                && ((CatWebFragment) visible).handleBack()) {
+            return false;
+        }
         final boolean result = super.onBackPressed(invoked);
         if (result) {
             final int startPosition = getStartPosition();
@@ -827,6 +856,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             args.putBoolean("needFinishFragment", false);
             args.putBoolean("hasMainTabs", true);
             return new ContactsActivity(args);
+        } else if (position == POSITION_CAT) {
+            Bundle args = new Bundle();
+            args.putBoolean("hasMainTabs", true);
+            final CatWebFragment cat = new CatWebFragment(args);
+            cat.setMainTabsActivityController(new MainTabsActivityControllerImpl());
+            return cat;
         } else if (position == POSITION_CALLS_OR_SETTINGS) {
             if (getUserConfig().showCallsTab) {
                 Bundle args = new Bundle();
@@ -1111,6 +1146,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             tabsView.setViewVisible(tabs[INDEX_SETTINGS], !callTabsVisible, animated);
             tabsView.setViewVisible(tabs[INDEX_CALLS], callTabsVisible, animated);
         }
+    }
+
+    // The bar lays tabs out by measured text width, so five tabs would push
+    // every label to the 10sp fallback pass. The Cat tab needs 24dp of icon
+    // plus a short word, so give the whole bar a little more room.
+    private int mainTabsMaxWidth() {
+        return dp(380 + DialogsActivity.MAIN_TABS_MARGIN * 2);
     }
 
     @Override

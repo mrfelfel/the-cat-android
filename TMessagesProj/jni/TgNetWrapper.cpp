@@ -90,6 +90,14 @@ jint getCurrentPingTime(JNIEnv *env, jclass c, jint instanceNum) {
     return ConnectionsManager::getInstance(instanceNum).getCurrentPingTime();
 }
 
+void setSleepTimeout(JNIEnv *env, jclass c, jint instanceNum, jint value) {
+    ConnectionsManager::getInstance(instanceNum).setSleepTimeout(value);
+}
+
+jint getActiveTransport(JNIEnv *env, jclass c, jint instanceNum) {
+    return ConnectionsManager::getInstance(instanceNum).getActiveTransport();
+}
+
 jint getCurrentDatacenterId(JNIEnv *env, jclass c, jint instanceNum) {
     return ConnectionsManager::getInstance(instanceNum).getCurrentDatacenterId();
 }
@@ -106,9 +114,10 @@ jint getTimeDifference(JNIEnv *env, jclass c, jint instanceNum) {
     return ConnectionsManager::getInstance(instanceNum).getTimeDifference();
 }
 
-void sendRequest(JNIEnv *env, jclass c, jint instanceNum, jlong object, jint flags, jint datacenterId, jint connectionType, jboolean immediate, jint token) {
+void sendRequest(JNIEnv *env, jclass c, jint instanceNum, jlong object, jint flags, jint datacenterId, jint connectionType, jboolean immediate, jint token, jint downloadSize) {
     TL_api_request *request = new TL_api_request();
     request->request = (NativeByteBuffer *) (intptr_t) object;
+    request->downloadSize = downloadSize > 0 ? (uint32_t) downloadSize : 0;
     ConnectionsManager::getInstance(instanceNum).sendRequest(request, ([instanceNum, token](TLObject *response, TL_error *error, int32_t networkType, int64_t responseTime, int64_t msgId, int32_t dcId) {
         TL_api_response *resp = (TL_api_response *) response;
         jlong ptr = 0;
@@ -163,19 +172,10 @@ void receivedIntegrityCheckClassic(JNIEnv *env, jclass c, jint instanceNum, jint
     }
 }
 
-void receivedCaptchaResult(JNIEnv *env, jclass c, jint instanceNum, jintArray requestTokens, jstring token) {
+void receivedCaptchaResult(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint generation, jstring token) {
     const char* tokenStr = env->GetStringUTFChars(token, 0);
-    jsize requestTokensLength = env->GetArrayLength(requestTokens);
-    jint *requestTokensJArr = env->GetIntArrayElements(requestTokens, NULL);
-    int* requestTokensArr = new int[requestTokensLength];
-    for (int i = 0; i < requestTokensLength; ++i) {
-        requestTokensArr[i] = requestTokensJArr[i];
-    }
-    if (requestTokensJArr != nullptr) {
-        env->ReleaseIntArrayElements(requestTokens, requestTokensJArr, 0);
-    }
-    std::string tokenString = tokenStr;
-    ConnectionsManager::getInstance(instanceNum).receivedCaptchaResult(requestTokensLength, requestTokensArr, tokenString);
+    std::string tokenString = tokenStr != nullptr ? tokenStr : "";
+    ConnectionsManager::getInstance(instanceNum).receivedCaptchaResult(requestToken, generation, tokenString);
     if (tokenStr != nullptr) {
         env->ReleaseStringUTFChars(token, tokenStr);
     }
@@ -223,9 +223,10 @@ void applyDatacenterAddress(JNIEnv *env, jclass c, jint instanceNum, jint datace
     }
 }
 
-void applyServerConfig(JNIEnv *env, jclass c, jint instanceNum, jstring host, jint port, jboolean isTelegram, jint mainDcId, jstring pemKey, jlong fingerprint, jboolean resetKeys, jboolean probePorts) {
+void applyServerConfig(JNIEnv *env, jclass c, jint instanceNum, jstring host, jint port, jboolean isTelegram, jint mainDcId, jstring pemKey, jlong fingerprint, jboolean resetKeys, jboolean probePorts, jstring secretHex) {
     const char *hostStr = env->GetStringUTFChars(host, 0);
     const char *keyStr = env->GetStringUTFChars(pemKey, 0);
+    const char *secretStr = env->GetStringUTFChars(secretHex, 0);
     ConnectionsManager::getInstance(instanceNum).applyServerConfig(
             std::string(hostStr),
             (uint32_t) port,
@@ -234,12 +235,16 @@ void applyServerConfig(JNIEnv *env, jclass c, jint instanceNum, jstring host, ji
             std::string(keyStr),
             (uint64_t) fingerprint,
             resetKeys,
-            probePorts);
+            probePorts,
+            std::string(secretStr != nullptr ? secretStr : ""));
     if (hostStr != 0) {
         env->ReleaseStringUTFChars(host, hostStr);
     }
     if (keyStr != 0) {
         env->ReleaseStringUTFChars(pemKey, keyStr);
+    }
+    if (secretStr != 0) {
+        env->ReleaseStringUTFChars(secretHex, secretStr);
     }
 }
 
@@ -420,10 +425,10 @@ class Delegate : public ConnectiosManagerDelegate {
         jniEnv[instanceNum]->DeleteLocalRef(nonceStr);
     }
 
-    void onCaptchaCheck(int32_t instanceNum, int32_t requestToken, std::string action, std::string key_id) {
+    void onCaptchaCheck(int32_t instanceNum, int32_t requestToken, int32_t generation, std::string action, std::string key_id) {
         jstring actionStr = jniEnv[instanceNum]->NewStringUTF(action.c_str());
         jstring keyIdStr = jniEnv[instanceNum]->NewStringUTF(key_id.c_str());
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onCaptchaCheck, instanceNum, requestToken, actionStr, keyIdStr);
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onCaptchaCheck, instanceNum, requestToken, generation, actionStr, keyIdStr);
         jniEnv[instanceNum]->DeleteLocalRef(actionStr);
         jniEnv[instanceNum]->DeleteLocalRef(keyIdStr);
     }
@@ -537,6 +542,15 @@ void setJava(JNIEnv *env, jclass c, jboolean useJavaByteBuffers) {
 }
 
 static const char *ConnectionsManagerClassPathName = "org/telegram/tgnet/ConnectionsManager";
+// LOGS_ENABLED is compile-time false unless DEBUG_VERSION is defined, and
+// defining DEBUG_VERSION makes every DEBUG_FATAL abort() the process. A
+// debug build therefore needs a runtime switch: Java calls this once at
+// startup with BuildVars.LOGS_ENABLED so the transport/vs logging below is
+// reachable without the abort() side effect.
+static void setLoggingEnabled(JNIEnv *env, jclass clazz, jboolean enabled) {
+    LOGS_ENABLED = enabled;
+}
+
 static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_getCurrentTimeMillis", "(I)J", (void *) getCurrentTimeMillis},
         {"native_getCurrentTime", "(I)I", (void *) getCurrentTime},
@@ -545,13 +559,13 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_getCurrentAuthKeyId", "(I)J", (void *) getCurrentAuthKeyId},
         {"native_isTestBackend", "(I)I", (void *) isTestBackend},
         {"native_getTimeDifference", "(I)I", (void *) getTimeDifference},
-        {"native_sendRequest", "(IJIIIZI)V", (void *) sendRequest},
+        {"native_sendRequest", "(IJIIIZII)V", (void *) sendRequest},
         {"native_cancelRequest", "(IIZ)V", (void *) cancelRequest},
         {"native_cleanUp", "(IZ)V", (void *) cleanUp},
         {"native_cancelRequestsForGuid", "(II)V", (void *) cancelRequestsForGuid},
         {"native_bindRequestToGuid", "(III)V", (void *) bindRequestToGuid},
         {"native_applyDatacenterAddress", "(IILjava/lang/String;I)V", (void *) applyDatacenterAddress},
-        {"native_applyServerConfig", "(ILjava/lang/String;IZILjava/lang/String;JZZ)V", (void *) applyServerConfig},
+        {"native_applyServerConfig", "(ILjava/lang/String;IZILjava/lang/String;JZZLjava/lang/String;)V", (void *) applyServerConfig},
         {"native_setProxySettings", "(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void *) setProxySettings},
         {"native_getConnectionState", "(I)I", (void *) getConnectionState},
         {"native_setUserId", "(IJ)V", (void *) setUserId},
@@ -574,8 +588,11 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_discardConnection", "(III)V", (void *) discardConnection},
         {"native_failNotRunningRequest", "(II)V", (void *) failNotRunningRequest},
         {"native_receivedIntegrityCheckClassic", "(IILjava/lang/String;Ljava/lang/String;)V", (void *) receivedIntegrityCheckClassic},
-        {"native_receivedCaptchaResult", "(I[ILjava/lang/String;)V", (void *) receivedCaptchaResult},
+        {"native_receivedCaptchaResult", "(IIILjava/lang/String;)V", (void *) receivedCaptchaResult},
         {"native_isGoodPrime", "([BI)Z", (void *) isGoodPrime},
+        {"native_setLoggingEnabled", "(Z)V", (void *) setLoggingEnabled},
+        {"native_getActiveTransport", "(I)I", (void *) getActiveTransport},
+        {"native_setSleepTimeout", "(II)V", (void *) setSleepTimeout},
 };
 
 
@@ -704,7 +721,7 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
     if (jclass_ConnectionsManager_onIntegrityCheckClassic == 0) {
         return JNI_FALSE;
     }
-    jclass_ConnectionsManager_onCaptchaCheck = env->GetStaticMethodID(jclass_ConnectionsManager, "onCaptchaCheck", "(IILjava/lang/String;Ljava/lang/String;)V");
+    jclass_ConnectionsManager_onCaptchaCheck = env->GetStaticMethodID(jclass_ConnectionsManager, "onCaptchaCheck", "(IIILjava/lang/String;Ljava/lang/String;)V");
     if (jclass_ConnectionsManager_onCaptchaCheck == 0) {
         return JNI_FALSE;
     }

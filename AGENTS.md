@@ -66,6 +66,10 @@ Local branches here carry pre-rebrand history — **never push them to the fork*
 - Cafe Bazaar IAB (Poolakey) for premium/stars/gifts with offline queue + pending-purchases UI. Standalone flavor keeps the invoice/WebView payment path.
 - **canalyze** (2026-11-12): install analytics + client diagnostics, wired into `TMessagesProj` so all five flavors get it. Crashes, ANRs, MTProto failures (with DC and network), slow requests and retry loops are folded client-side and shipped to `https://canalyze.cr0.ir`. Carries two app keys so a rotation never 401s the fleet. **Full details, R8 verification commands and the device checklist: [`docs/CANALYZE_INTEGRATION.md`](docs/CANALYZE_INTEGRATION.md).**
 
+## Ported upstream changes
+
+Selective cherry-picks from upstream 13.x (glass engine, download scheduler, handshake hardening, download speed estimator, captcha/deserialize fixes) plus the fork-local `CatTransport` extraction. Exact upstream versions and commits, touched files, verification status and the items deliberately left out are in [`docs/UPSTREAM_PORTS.md`](docs/UPSTREAM_PORTS.md). This is not an upstream merge — the base stays 12.10.1.
+
 ## Commit history
 
 The published history is a rebuilt patch series: official Telegram `12.10.1` (`62b56a07c`) followed by The Cat's own commits (build setup, rebrand, fonts/Persian, single server + catnet, Bazaar billing, docs, CI). Nothing from before the rebrand exists in it.

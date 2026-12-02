@@ -672,9 +672,18 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             chatListRow = rowCount++;
             chatListInfoRow = rowCount++;
 
-            appIconHeaderRow = rowCount++;
-            appIconSelectorRow = rowCount++;
-            appIconShadowRow = rowCount++;
+            // The icon picker switches between the stock Telegram-styled
+            // alternate icons (Vintage/Aqua/Premium/Turbo/Nox), which a brand
+            // pack does not replace. Leaving it visible under a brand would let
+            // the user swap the brand's icon for a Telegram one, so a branded
+            // build drops the whole section -- header, picker and its shadow --
+            // rather than leaving an empty header above nothing. The rows keep
+            // their -1 default, which the binder and type resolver never match.
+            if (!org.telegram.thecat.Brand.isBranded()) {
+                appIconHeaderRow = rowCount++;
+                appIconSelectorRow = rowCount++;
+                appIconShadowRow = rowCount++;
+            }
 
             swipeGestureHeaderRow = rowCount++;
             swipeGestureRow = rowCount++;

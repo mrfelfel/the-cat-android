@@ -260,7 +260,9 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         // visible there. It fades out as the user swipes to the feature pages.
         introLogoView = new ImageView(context);
         introLogoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        introLogoView.setImageResource(R.drawable.server_thecat);
+        // A brand pack overrides server_brand; TheCat keeps the shipped logo.
+        int brandLogo = context.getResources().getIdentifier("server_brand", "drawable", context.getPackageName());
+        introLogoView.setImageResource(brandLogo != 0 ? brandLogo : R.drawable.server_thecat);
         frameLayout2.addView(introLogoView, LayoutHelper.createFrame(ICON_HEIGHT_DP, ICON_HEIGHT_DP, Gravity.CENTER));
         textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override

@@ -96,8 +96,8 @@ public class TheCatServers {
     public static TheCatServer thecatServer() {
         TheCatServer s = new TheCatServer();
         s.id                 = ID_THECAT;
-        s.name               = isDevFlavorBuild() ? "TheCat DEV" : "TheCat";
-        s.description        = isDevFlavorBuild() ? "Development server." : "TheCat default server.";
+        s.name               = isDevFlavorBuild() ? "TheCat DEV" : org.telegram.thecat.Brand.name();
+        s.description        = (isDevFlavorBuild() ? "Development server." : "TheCat default server.");
         s.host               = DEFAULT_HOST;
         s.port               = isDevFlavorBuild() ? DEV_FLAVOR_PORT : DEFAULT_PORT;
         s.isOfficial         = true;
@@ -339,13 +339,20 @@ public class TheCatServers {
         // and custom servers are not in the catnet registry -> use their own address.
         String host = server.host;
         int port = server.port;
+        String secretHex = null;
         if (DEFAULT_HOST.equals(server.host) && server.port == DEFAULT_PORT) {
             CatNetResolver r = CatNetResolver.getInstance();
             if (r.hasResolved()) {
                 host = r.getResolvedHost();
                 port = r.getResolvedPort();
+                secretHex = r.getResolvedSecretHex();
             }
         }
+        FileLog.d("TheCatServers: applyServer account=" + accountNum + " -> " + host + ":" + port
+                + (secretHex != null ? " secret=" + (secretHex.length() / 2) + "B" : " no-secret")
+                + " (server=" + server.host + ":" + server.port + ")"
+                + " resolver[hasResolved=" + CatNetResolver.getInstance().hasResolved()
+                + " transport=" + CatNetResolver.getInstance().getTransportLabel() + "]");
         ConnectionsManager.native_applyServerConfig(
                 accountNum,
                 host,
@@ -355,7 +362,8 @@ public class TheCatServers {
                 key,
                 fingerprint,
                 resetKeys,
-                !isDevFlavorBuild());
+                !isDevFlavorBuild(),
+                secretHex != null ? secretHex : "");
     }
 
     /**
@@ -421,7 +429,15 @@ public class TheCatServers {
     }
 
     private static void reapplyAllAccounts() {
+        // Only accounts that are actually signed in. Applying to every slot
+        // wakes a ConnectionsManager per slot, and each one opens its own
+        // socket: through the relay that is MAX_ACCOUNT_COUNT simultaneous WS
+        // sessions for one user, which the server and the device both treat as
+        // a flood.
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (!UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
             applyStoredServerToAccount(a);
         }
     }

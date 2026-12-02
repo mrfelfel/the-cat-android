@@ -126,6 +126,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.thecat.Brand;
 import org.telegram.thecat.TheCatServer;
 import org.telegram.thecat.TheCatServers;
 import org.telegram.messenger.NotificationsController;
@@ -2948,9 +2949,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             NotificationCenter.getInstance(intentAccount[0]).postNotificationName(NotificationCenter.closeChats);
                                             push_user_id = userId;
                                             String mimeType = cursor.getString(cursor.getColumnIndex(ContactsContract.Data.MIMETYPE));
-                                            if (TextUtils.equals(mimeType, "vnd.android.cursor.item/vnd.com.thecat.messenger.android.call")) {
+                                            String mimePrefix = "vnd.android.cursor.item/vnd." + ApplicationLoader.getApplicationId();
+                                            if (TextUtils.equals(mimeType, mimePrefix + ".android.call")) {
                                                 audioCallUser = true;
-                                            } else if (TextUtils.equals(mimeType, "vnd.android.cursor.item/vnd.com.thecat.messenger.android.call.video")) {
+                                            } else if (TextUtils.equals(mimeType, mimePrefix + ".android.call.video")) {
                                                 videoCallUser = true;
                                             }
                                         }
@@ -2961,7 +2963,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             }
                         }
                     }
-                } else if (intent.getAction().equals("com.thecat.messenger.OPEN_ACCOUNT")) {
+                } else if (intent.getAction().equals(ApplicationLoader.getApplicationId() + ".OPEN_ACCOUNT")) {
                     open_settings = 1;
                 } else if (intent.getAction().equals("new_dialog")) {
                     open_new_dialog = 1;
