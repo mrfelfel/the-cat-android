@@ -297,3 +297,34 @@
         });
     };
 })();
+/*
+ * Layout guard for every sheet.
+ *
+ * The page's own sheet reserves `--sab`, which the client makes smaller while
+ * a sheet is open (the floating bar slides away), and the WebView's own
+ * `env(safe-area-inset-bottom)` is not reliable. The rules below win on
+ * specificity and count the navigation inset once, so a sheet's buttons sit
+ * above the gesture bar instead of under it.
+ */
+(function () {
+    function inject() {
+        if (document.getElementById('cat-layout-fix')) {
+            return;
+        }
+        var style = document.createElement('style');
+        style.id = 'cat-layout-fix';
+        style.textContent = [
+            'html body{padding-bottom:calc(96px + var(--san,0px)) !important}',
+            'html body #ov{padding-bottom:var(--san,0px) !important}',
+            'html body #sheet{margin-bottom:0 !important;padding-bottom:calc(30px + var(--san,0px)) !important}',
+            'html body .sheet{padding-bottom:calc(30px + var(--san,0px)) !important}',
+            'html body #sheet .acts{margin-bottom:0 !important}'
+        ].join('');
+        document.head.appendChild(style);
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () { setTimeout(inject, 0); });
+    } else {
+        setTimeout(inject, 0);
+    }
+})();
