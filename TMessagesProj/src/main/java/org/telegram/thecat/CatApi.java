@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessagesController;
@@ -936,12 +937,29 @@ public final class CatApi {
         return o;
     }
 
-    /** Recipient autocomplete: contacts + a username fallback. */
+    /** Recipient autocomplete: the phone's own contacts first, then the server. */
     private static void searchPeers(JSONObject args, final Cb cb) {
         final String raw = args.optString("q", "").trim();
         final int limit = Math.max(1, Math.min(50, args.optInt("limit", 20)));
         final String q = raw.replace("@", "");
-        if (q.length() < 3) {
+        if (q.length() < 2) {
+            ok(cb, emptyItems());
+            return;
+        }
+        // Local matches come from the app's own database, so someone you have
+        // chatted with shows up without a round trip — including by exact id.
+        final JSONArray local = localPeerMatches(q, limit);
+        if (q.length() < 3 || !q.matches("[a-zA-Z0-9_]+")) {
+            if (local.length() > 0) {
+                try {
+                    final JSONObject out = new JSONObject();
+                    out.put("items", local);
+                    ok(cb, out);
+                } catch (JSONException ignored) {
+                    ok(cb, emptyItems());
+                }
+                return;
+            }
             ok(cb, emptyItems());
             return;
         }
@@ -961,13 +979,19 @@ public final class CatApi {
             final MessagesController mc = MessagesController.getInstance(account());
             try {
                 final JSONArray items = new JSONArray();
+                final java.util.HashSet<Long> seen = new java.util.HashSet<>();
                 final long self = UserConfig.getInstance(account()).getClientUserId();
+                for (int i = 0; i < local.length(); i++) {
+                    items.put(local.get(i));
+                    seen.add(local.getJSONObject(i).optLong("id"));
+                }
                 for (TLRPC.User u : found.users) {
-                    if (u.id == self) {
+                    if (u.id == self || seen.contains(u.id)) {
                         continue;
                     }
                     mc.putUser(u, false);
                     items.put(peerJson(u));
+                    seen.add(u.id);
                 }
                 if (items.length() == 0 && q.matches("[a-zA-Z][a-zA-Z0-9_]{2,}")) {
                     resolveUsername(q, cb);
@@ -980,6 +1004,63 @@ public final class CatApi {
                 post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
             }
         });
+    }
+
+    /**
+     * localPeerMatches searches what the app already has: contacts, cached
+     * users by name/username, and an exact id. It is what makes the list show
+     * people you have chatted with even when the server is not queried.
+     */
+    private static JSONArray localPeerMatches(String q, int limit) {
+        final JSONArray items = new JSONArray();
+        final MessagesController mc = MessagesController.getInstance(account());
+        final long self = UserConfig.getInstance(account()).getClientUserId();
+        final java.util.HashSet<Long> seen = new java.util.HashSet<>();
+        final String needle = q.toLowerCase();
+        try {
+            if (q.matches("\d+")) {
+                final TLRPC.User byId = mc.getUser(Long.parseLong(q));
+                if (byId != null && byId.id != self) {
+                    items.put(peerJson(byId));
+                    seen.add(byId.id);
+                }
+            }
+            final TLRPC.User byUsername = mc.getUser(q);
+            if (byUsername != null && byUsername.id != self && !seen.contains(byUsername.id)) {
+                items.put(peerJson(byUsername));
+                seen.add(byUsername.id);
+            }
+            for (TLRPC.TL_contact contact : ContactsController.getInstance(account()).contacts) {
+                if (items.length() >= limit) {
+                    break;
+                }
+                final TLRPC.User user = mc.getUser(contact.user_id);
+                if (user == null || user.id == self || seen.contains(user.id)) {
+                    continue;
+                }
+                if (!userMatches(user, needle)) {
+                    continue;
+                }
+                items.put(peerJson(user));
+                seen.add(user.id);
+            }
+        } catch (JSONException ignored) {
+        }
+        return items;
+    }
+
+    private static boolean userMatches(TLRPC.User user, String needle) {
+        final String name = UserObject.getUserName(user);
+        if (name != null && name.toLowerCase().contains(needle)) {
+            return true;
+        }
+        for (TLRPC.TL_username username : user.usernames) {
+            if (username.active && username.username != null && username.username.toLowerCase().contains(needle)) {
+                return true;
+            }
+        }
+        final String publicUsername = UserObject.getPublicUsername(user);
+        return publicUsername != null && publicUsername.toLowerCase().contains(needle);
     }
 
     private static JSONObject emptyItems() {

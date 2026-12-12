@@ -362,7 +362,7 @@
             preview.style.color = '#8a8f98';
             window.clearTimeout(lookupTimer);
             var value = asText(to.value).trim();
-            if (value.length < 3) {
+            if (value.length < 2) {
                 return;
             }
             lookupTimer = window.setTimeout(function () {
@@ -393,8 +393,19 @@
                     preview.style.color = '#8a8f98';
                     preview.innerHTML = '';
                     items.slice(0, 4).forEach(function (user) {
-                        var pick = el('button', 'display:block;width:100%;text-align:start;border:0;background:transparent;color:inherit;padding:6px 0;font-size:12.5px',
-                            asText(user.name) + (user.username ? ' (@' + asText(user.username) + ')' : ''));
+                        var pick = el('button', 'display:flex;align-items:center;gap:8px;width:100%;text-align:start;border:0;background:transparent;color:inherit;padding:6px 0;font-size:12.5px', '');
+                        var avatar = el('img', 'width:26px;height:26px;border-radius:50%;background:rgba(127,127,127,.2);flex:0 0 auto');
+                        avatar.alt = '';
+                        if (user.photo) {
+                            bridgeCall('avatar', { userId: asNumber(user.id) }).then(function (data) {
+                                if (data && data.dataUrl) {
+                                    avatar.src = data.dataUrl;
+                                }
+                            }).catch(function () {
+                            });
+                        }
+                        pick.appendChild(avatar);
+                        pick.appendChild(el('span', '', asText(user.name) + (user.username ? ' (@' + asText(user.username) + ')' : '')));
                         pick.onclick = function () {
                             to.value = asText(user.username) ? '@' + asText(user.username) : asText(user.id);
                             resolved = to.value;
