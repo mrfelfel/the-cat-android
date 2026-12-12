@@ -1018,7 +1018,7 @@ public final class CatApi {
         final java.util.HashSet<Long> seen = new java.util.HashSet<>();
         final String needle = q.toLowerCase();
         try {
-            if (q.matches("\d+")) {
+            if (q.matches("\\d+")) {
                 final TLRPC.User byId = mc.getUser(Long.parseLong(q));
                 if (byId != null && byId.id != self) {
                     items.put(peerJson(byId));
