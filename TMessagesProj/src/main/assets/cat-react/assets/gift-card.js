@@ -50,21 +50,6 @@
         });
     };
 
-    window.__catRowOpen = function (event, select) {
-        if (!event || String(event.id || '').indexOf('gift:') !== 0) {
-            select(event);
-            return;
-        }
-        var placeholder = Object.assign({}, event, {
-            gift: {html: '<div style="padding:8px;color:#8a8f98;text-align:center">در حال بارگذاری هدیه…</div>'}
-        });
-        select(placeholder);
-        window.__catGift(event.id).then(function (card) {
-            select(Object.assign({}, event, {gift: card}));
-        }).catch(function () {
-            select(event);
-        });
-    };
 })();
 
 /*
@@ -73,7 +58,6 @@
  * manager is its own sheet that talks to the same native bridge.
  */
 (function () {
-    var sheet = null;
 
     function bridgeCall(method, args) {
         return new Promise(function (resolve, reject) {
@@ -123,18 +107,10 @@
         return node;
     }
 
-    function close() {
-        if (sheet && sheet.parentNode) {
-            sheet.parentNode.removeChild(sheet);
+    function render(rows, list) {
+        if (!list) {
+            return;
         }
-        sheet = null;
-        if (window.CatNative && window.CatNative.sheet) {
-            try { window.CatNative.sheet(false); } catch (ignore) {}
-        }
-    }
-
-    function render(rows) {
-        var list = sheet.querySelector('#gift-list');
         list.innerHTML = '';
         if (!rows.length) {
             list.appendChild(el('div', 'padding:18px;text-align:center;color:#8a8f98', 'هدیه‌ای برای فروش نداری.'));
@@ -184,40 +160,140 @@
         });
     }
 
-    function load() {
-        bridgeCall('myGifts', { limit: 50 }).then(function (page) {
-            render((page && page.items) || []);
-        }).catch(function () {
-            render([]);
-        });
+    /* ── one sheet for every detail and confirmation ─────────────────── */
+
+    var activeSheet = null;
+
+    function nativeSheet(open) {
+        if (window.CatNative && window.CatNative.sheet) {
+            try { window.CatNative.sheet(open); } catch (ignore) {}
+        }
     }
 
-    window.catOpenGifts = function () {
-        if (sheet) {
-            return;
+    function closeAny() {
+        if (activeSheet && activeSheet.parentNode) {
+            activeSheet.parentNode.removeChild(activeSheet);
         }
-        sheet = el('div', 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:flex-end');
-        var panel = el('div', 'width:100%;max-height:80vh;overflow:auto;background:#15181d;color:#eef;border-radius:20px 20px 0 0;padding:16px 14px calc(20px + env(safe-area-inset-bottom));font-family:inherit');
+        activeSheet = null;
+        nativeSheet(false);
+    }
+
+    /**
+     * catSheet renders the one dialog component the page uses: a bottom sheet
+     * above everything, with the native floating bar stepped aside while it is
+     * open. Every detail and every confirmation goes through it so they cannot
+     * drift apart.
+     */
+    window.catSheet = function (options) {
+        closeAny();
+        var opts = options || {};
+        activeSheet = el('div', 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:flex-end');
+        var panel = el('div', 'width:100%;max-height:82vh;overflow:auto;background:#15181d;color:#eef;border-radius:20px 20px 0 0;padding:16px 14px calc(20px + env(safe-area-inset-bottom));font-family:inherit');
         var head = el('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px');
-        head.appendChild(el('b', 'font-size:15px', 'هدیه‌های من'));
+        head.appendChild(el('b', 'font-size:15px', opts.title || ''));
         var closeButton = el('button', 'border:0;background:transparent;color:#8a8f98;font-size:13px', 'بستن');
-        closeButton.onclick = close;
-        head.appendChild(closeButton);
-        panel.appendChild(head);
-        var list = el('div', '');
-        list.id = 'gift-list';
-        list.appendChild(el('div', 'padding:18px;text-align:center;color:#8a8f98', 'در حال بارگذاری…'));
-        panel.appendChild(list);
-        sheet.appendChild(panel);
-        sheet.onclick = function (event) {
-            if (event.target === sheet) {
-                close();
+        closeButton.onclick = function () {
+            closeAny();
+            if (typeof opts.onClose === 'function') {
+                opts.onClose();
             }
         };
-        document.body.appendChild(sheet);
-        if (window.CatNative && window.CatNative.sheet) {
-            try { window.CatNative.sheet(true); } catch (ignore) {}
+        head.appendChild(closeButton);
+        panel.appendChild(head);
+        var body = el('div', '');
+        panel.appendChild(body);
+        if (typeof opts.render === 'function') {
+            opts.render(body);
         }
-        load();
+        activeSheet.appendChild(panel);
+        activeSheet.onclick = function (event) {
+            if (event.target === activeSheet) {
+                closeAny();
+            }
+        };
+        document.body.appendChild(activeSheet);
+        nativeSheet(true);
+        return body;
+    };
+
+    /** detailLine is one label/value row of a detail sheet. */
+    function detailLine(parent, label, value) {
+        if (value == null || value === '') {
+            return;
+        }
+        var row = el('div', 'display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(127,127,127,.14)');
+        row.appendChild(el('span', 'color:#8a8f98;font-size:12px', label));
+        var val = el('b', 'font-size:12.5px;direction:ltr;text-align:start;max-width:62%;overflow-wrap:anywhere', String(value));
+        row.appendChild(val);
+        parent.appendChild(row);
+    }
+
+    function rowUnit(id) {
+        var value = String(id || '');
+        if (value.indexOf('stars:') === 0) {
+            return { unit: '⭐', amount: function (n) { return String(n); } };
+        }
+        if (value.indexOf('gift:') === 0) {
+            return { unit: '', amount: function () { return ''; } };
+        }
+        return { unit: 'تومو', amount: function (n) { return String(Math.trunc(n / 1e9)) + (n % 1e9 ? '.' + String(Math.round((n % 1e9) / 1e6)).padStart(3, '0').replace(/0+$/, '') : ''); } };
+    }
+
+    /**
+     * catOpenTx is the wallet row's detail sheet. It is the same component as a
+     * confirmation: a header, label/value lines, and one action row.
+     */
+    window.catOpenTx = function (row) {
+        if (!row) {
+            return;
+        }
+        var id = String(row.id || '');
+        var unit = rowUnit(id);
+        var amount = unit.amount(Math.abs(Number(row.amount) || 0));
+        var signed = (row.incoming ? '+' : '−') + amount;
+        var body = window.catSheet({ title: 'جزئیات تراکنش' });
+        var hero = el('div', 'display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0 14px;text-align:center');
+        hero.appendChild(el('b', 'font-size:22px;color:' + (row.incoming ? '#6ee7a8' : '#f28b82'), signed + (unit.unit ? ' ' + unit.unit : '')));
+        hero.appendChild(el('span', 'font-size:11.5px;color:#8a8f98', row.incoming ? 'ورودی' : 'خروجی'));
+        body.appendChild(hero);
+        detailLine(body, 'تاریخ', row.date ? new Intl.DateTimeFormat('fa-IR', {dateStyle: 'short', timeStyle: 'short'}).format(new Date(Number(row.date) * 1000)) : '');
+        var peer = row.peerUsername ? '@' + row.peerUsername : (row.peerName || row.address || '—');
+        detailLine(body, 'طرف حساب', peer);
+        detailLine(body, 'یادداشت', row.comment);
+        detailLine(body, 'شناسهٔ داخلی', id);
+        detailLine(body, 'هش تراکنش', row.txHash);
+
+        if (id.indexOf('gift:') === 0) {
+            var giftBox = el('div', 'margin-top:12px');
+            giftBox.appendChild(el('div', 'padding:10px;text-align:center;color:#8a8f98;font-size:12px', 'در حال بارگذاری هدیه…'));
+            body.appendChild(giftBox);
+            window.__catGift(id).then(function (card) {
+                giftBox.innerHTML = card && card.html ? card.html : '';
+                var act = el('div', 'display:flex;gap:8px;margin-top:12px');
+                var sell = el('button', 'flex:1;padding:10px;border:0;border-radius:12px;background:#3a7bfd;color:#fff', 'فروش هدیه');
+                sell.onclick = function () {
+                    closeAny();
+                    if (window.catOpenGifts) {
+                        window.catOpenGifts();
+                    }
+                };
+                act.appendChild(sell);
+                giftBox.appendChild(act);
+            }).catch(function () {
+                giftBox.innerHTML = '';
+            });
+        }
+    };
+
+    window.catOpenGifts = function () {
+        var body = window.catSheet({ title: 'هدیه‌های من' });
+        var list = el('div', '');
+        list.appendChild(el('div', 'padding:18px;text-align:center;color:#8a8f98', 'در حال بارگذاری…'));
+        body.appendChild(list);
+        bridgeCall('myGifts', { limit: 50 }).then(function (page) {
+            render((page && page.items) || [], list);
+        }).catch(function () {
+            render([], list);
+        });
     };
 })();
