@@ -352,6 +352,63 @@
         var amount = inputBox('مبلغ به تومو', 'text');
         var note = inputBox('یادداشت (اختیاری)');
         field(body, 'گیرنده', to);
+        var preview = el('div', 'margin:-6px 0 12px;font-size:12px;color:#8a8f98;min-height:18px', '');
+        body.appendChild(preview);
+        var lookupTimer = 0;
+        var resolved = null;
+        to.addEventListener('input', function () {
+            resolved = null;
+            preview.textContent = '';
+            preview.style.color = '#8a8f98';
+            window.clearTimeout(lookupTimer);
+            var value = asText(to.value).trim();
+            if (value.length < 3) {
+                return;
+            }
+            lookupTimer = window.setTimeout(function () {
+                if (/^\d+$/.test(value)) {
+                    bridgeCall('resolveUser', { userId: Number(value) }).then(function (user) {
+                        if (!user || !user.id) {
+                            preview.textContent = 'کاربری با این شناسه پیدا نشد';
+                            preview.style.color = '#f28b82';
+                            return;
+                        }
+                        resolved = '@' + asText(user.username);
+                        preview.style.color = '#6ee7a8';
+                        preview.textContent = 'می‌رود به: ' + asText(user.name) + (user.username ? ' (@' + asText(user.username) + ')' : '');
+                        to.value = asText(user.username) ? '@' + asText(user.username) : asText(user.id);
+                    }).catch(function () {
+                        preview.textContent = 'کاربری با این شناسه پیدا نشد';
+                        preview.style.color = '#f28b82';
+                    });
+                    return;
+                }
+                bridgeCall('searchPeers', { q: value.replace(/^@/, ''), limit: 5 }).then(function (page) {
+                    var items = (page && page.items) || [];
+                    if (!items.length) {
+                        preview.textContent = 'کاربری پیدا نشد';
+                        preview.style.color = '#f28b82';
+                        return;
+                    }
+                    preview.style.color = '#8a8f98';
+                    preview.innerHTML = '';
+                    items.slice(0, 4).forEach(function (user) {
+                        var pick = el('button', 'display:block;width:100%;text-align:start;border:0;background:transparent;color:inherit;padding:6px 0;font-size:12.5px',
+                            asText(user.name) + (user.username ? ' (@' + asText(user.username) + ')' : ''));
+                        pick.onclick = function () {
+                            to.value = asText(user.username) ? '@' + asText(user.username) : asText(user.id);
+                            resolved = to.value;
+                            preview.style.color = '#6ee7a8';
+                            preview.textContent = 'می‌رود به: ' + asText(user.name) + (user.username ? ' (@' + asText(user.username) + ')' : '');
+                        };
+                        preview.appendChild(pick);
+                    });
+                }).catch(function () {
+                    preview.textContent = 'جست‌وجو انجام نشد';
+                    preview.style.color = '#f28b82';
+                });
+            }, 350);
+        });
         field(body, 'مبلغ', amount);
         field(body, 'یادداشت', note);
         var status = el('div', 'min-height:18px;font-size:12px;color:#f28b82;margin-bottom:10px', '');
@@ -465,4 +522,77 @@
     } else {
         setTimeout(inject, 0);
     }
+})();
+
+/*
+ * Last-good cache for the page's boot data.
+ *
+ * The profile and the home document arrive whenever the app gets around to
+ * pushing them, so a page that opens first sat on its spinner and sometimes
+ * never painted. Every good answer is kept in the WebView's own storage and
+ * replayed on the next open; a live push always overwrites it.
+ */
+(function () {
+    function remember(key, value) {
+        try {
+            localStorage.setItem(key, JSON.stringify(value));
+        } catch (ignore) {
+        }
+    }
+
+    function recall(key) {
+        try {
+            var raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : null;
+        } catch (ignore) {
+            return null;
+        }
+    }
+
+    function wrap() {
+        if (window.__catBootCache) {
+            return;
+        }
+        window.__catBootCache = true;
+        var applyConfig = window.CatApplyConfig;
+        if (typeof applyConfig === 'function') {
+            window.CatApplyConfig = function (config) {
+                if (config && typeof config === 'object' && Object.keys(config).length) {
+                    remember('cat.homeConfig', config);
+                }
+                return applyConfig.apply(this, arguments);
+            };
+        }
+        var applyState = window.CatApplyState;
+        if (typeof applyState === 'function') {
+            window.CatApplyState = function (state) {
+                if (state && typeof state === 'object' && state.authed) {
+                    remember('cat.state', state);
+                }
+                return applyState.apply(this, arguments);
+            };
+        }
+    }
+
+    function replay() {
+        var liveState = {};
+        try {
+            liveState = JSON.parse((window.CatNative && window.CatNative.state && window.CatNative.state()) || '{}');
+        } catch (ignore) {
+            liveState = {};
+        }
+        if (!liveState || !liveState.authed) {
+            var cachedState = recall('cat.state');
+            if (cachedState && typeof window.CatApplyState === 'function') {
+                window.CatApplyState(cachedState);
+            }
+        }
+        var cachedConfig = recall('cat.homeConfig');
+        if (cachedConfig && typeof window.CatApplyConfig === 'function') {
+            window.CatApplyConfig(cachedConfig);
+        }
+    }
+
+    setTimeout(wrap, 0);
+    setTimeout(replay, 60);
 })();
