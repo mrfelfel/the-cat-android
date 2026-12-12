@@ -1,7 +1,9 @@
 package org.telegram.ui;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.content.Context;
+import android.os.Build;
 import android.graphics.Bitmap;
 import android.util.Base64;
 import android.view.Gravity;
@@ -19,13 +21,16 @@ import androidx.core.view.WindowInsetsCompat;
 
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -53,17 +58,25 @@ import java.io.ByteArrayOutputStream;
 public class CatWebFragment extends BaseFragment
         implements MainTabsActivity.TabFragmentDelegate {
 
-    private static final String PAGE = "file:///android_asset/cat/index.html";
-    private static final int PAGE_BG = 0xFF060404;
+    private static final String PAGE = "file:///android_asset/cat-react/index.html";
+    private static final int PAGE_BG = 0xFF17212b;
 
     private WebView webView;
+    private View placeholder;
+    private boolean pageReady;
+    private final Runnable readyFallback = this::revealPage;
+    /** Keyboard height currently subtracted from the page viewport. */
+    private int imeBottom;
     private FrameLayout content;
     private int insetTop, insetBottom;
     private int pushedTop = -1, pushedBottom = -1, pushedNav = -1;
     private boolean hasMainTabs;
     private boolean sheetOpen;
+    /** The page is on an inner screen and asked the floating bar to step aside. */
+    private boolean tabsHidden;
     private MainTabsActivityController mainTabsController;
     private int pushedTheme = -1;
+    private String pushedPalette;
     private String stateJson = "{}";
     /** Small JPEG data URI of the account photo, kept so every state push carries it. */
     private String avatarData;
@@ -105,6 +118,12 @@ public class CatWebFragment extends BaseFragment
         @JavascriptInterface
         public String state() {
             return stateJson;
+        }
+
+        /** The page painted its first real frame; show it and drop the placeholder. */
+        @JavascriptInterface
+        public void ready() {
+            AndroidUtilities.runOnUIThread(CatWebFragment.this::revealPage);
         }
 
         /** The effective home document, or null — the page falls back to its bundled default. */
@@ -155,6 +174,17 @@ public class CatWebFragment extends BaseFragment
         }
 
         /**
+         * The page's own inner screens (market, assets, a listing) run full
+         * height: the floating main bar is app chrome drawn above the WebView,
+         * so the page asks it to slide away exactly as it does for a sheet.
+         * Home asks for it back.
+         */
+        @JavascriptInterface
+        public void tabs(final boolean visible) {
+            AndroidUtilities.runOnUIThread(() -> setTabsHidden(!visible));
+        }
+
+        /**
          * An internal link from the page (cr0.ir handle, cat://user|group|place,
          * cat://miniapp/...). Opens the target as a dialog over the tab so the
          * page and its history stay alive underneath.
@@ -164,12 +194,96 @@ public class CatWebFragment extends BaseFragment
             AndroidUtilities.runOnUIThread(() -> openInternalLink(url));
         }
 
+        /**
+         * A person tapped in the page (leaderboard, listing owner, transfer
+         * peer): open the app's own profile screen rather than a second,
+         * HTML-only profile.
+         */
+        @JavascriptInterface
+        public void openProfile(final long userId) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (getParentActivity() == null || userId == 0) {
+                    return;
+                }
+                final android.os.Bundle args = new android.os.Bundle();
+                args.putLong("user_id", userId);
+                args.putBoolean("hasMainTabs", hasMainTabs);
+                presentFragment(new ProfileActivity(args));
+            });
+        }
+
+        /**
+         * A mini app from the panel or a game: opens in the app's own bot
+         * WebView sheet, over the tab, with an optional startapp payload.
+         */
+        @JavascriptInterface
+        public void openMiniApp(final String botUsername, final String startParam) {
+            AndroidUtilities.runOnUIThread(() -> {
+                String u = "cat://miniapp/" + (botUsername == null ? "" : botUsername.trim().replaceAll("^@", ""));
+                if (startParam != null && !startParam.isEmpty()) {
+                    u += "?startapp=" + android.net.Uri.encode(startParam);
+                }
+                openInternalLink(u);
+            });
+        }
+
+        /** Opens a bot's chat in the app (its mini app is one tap away there). */
+        @JavascriptInterface
+        public void openBot(final String username) {
+            AndroidUtilities.runOnUIThread(() -> {
+                final String handle = username == null ? "" : username.trim().replaceAll("^@", "");
+                if (handle.isEmpty() || getParentActivity() == null) {
+                    return;
+                }
+                getMessagesController().openByUserName(handle, CatWebFragment.this, 0);
+            });
+        }
+
         /** Purchase handoff: the app's own Stars flow. */
         @JavascriptInterface
         public void buyStars(final int count) {
             AndroidUtilities.runOnUIThread(() -> {
                 if (getParentActivity() == null) return;
                 presentFragment(new org.telegram.ui.Stars.StarsIntroActivity());
+            });
+        }
+
+        /**
+         * An external http(s) link (checkout, game webapp): the system browser,
+         * never the WebView itself.
+         */
+        @JavascriptInterface
+        public void openUrl(final String url) {
+            if (url == null || getParentActivity() == null) return;
+            try {
+                getParentActivity().startActivity(new android.content.Intent(
+                        android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+            } catch (Exception e) {
+                toastOnPanel("لینک باز نشد");
+            }
+        }
+
+        /**
+         * A share hand-off (invite code or link): the system chooser lets the
+         * user pick SMS, another messenger, or copy. The page never depends on
+         * WebView's own share support.
+         */
+        @JavascriptInterface
+        public void share(final String text) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (getParentActivity() == null || text == null || text.isEmpty()) {
+                    return;
+                }
+                try {
+                    final android.content.Intent send = new android.content.Intent(
+                            android.content.Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(android.content.Intent.EXTRA_TEXT, text);
+                    getParentActivity().startActivity(
+                            android.content.Intent.createChooser(send, null));
+                } catch (Exception e) {
+                    toastOnPanel("اشتراک‌گذاری ممکن نشد");
+                }
             });
         }
 
@@ -223,45 +337,33 @@ public class CatWebFragment extends BaseFragment
         actionBar.setVisibility(View.GONE);
 
         content = new FrameLayout(context);
-        content.setBackgroundColor(PAGE_BG);
+        final int pageBg = org.telegram.ui.ActionBar.Theme.isCurrentThemeDark() ? PAGE_BG : 0xFFFFFFFF;
+        content.setBackgroundColor(pageBg);
 
-        webView = new WebView(context);
-        final WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(false);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        if (BuildVars.DEBUG_VERSION) {
-            WebView.setWebContentsDebuggingEnabled(true);
-        }
-        webView.setBackgroundColor(PAGE_BG);
-        webView.setVerticalScrollBarEnabled(false);
-        webView.setHorizontalScrollBarEnabled(false);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.addJavascriptInterface(new Bridge(), "CatNative");
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                // Anything evaluated before the document existed was dropped.
-                pushedTop = pushedBottom = pushedNav = -1;
-                pushedTheme = -1;
-                pushInsets();
-                pushTheme();
-                pushConfig();
-                pushState();
-                pushAvatar();
-            }
-        });
-        content.addView(webView, LayoutHelper.createFrame(
+        // Lazy load: ViewPager creates this page at app start, but the WebView
+        // (renderer process, parse, JS boot) only starts when the tab is shown.
+        // The app paints this placeholder until the page signals ready.
+        final FrameLayout loading = new FrameLayout(context);
+        loading.setBackgroundColor(pageBg);
+        final android.widget.ProgressBar bar = new android.widget.ProgressBar(context);
+        bar.setIndeterminate(true);
+        loading.addView(bar, LayoutHelper.createFrame(36, 36, Gravity.CENTER));
+        placeholder = loading;
+        content.addView(loading, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         ViewCompat.setOnApplyWindowInsetsListener(content, (v, insets) -> {
             final Insets s = AndroidUtilities.getDefaultWindowInsets(insets, false);
             insetTop = s.top;
             insetBottom = s.bottom;
+            // Edge-to-edge means the window does not shrink for the keyboard;
+            // the WebView must, or a focused input stays hidden behind it.
+            final int ime = insets.isVisible(WindowInsetsCompat.Type.ime())
+                    ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+            imeBottom = ime;
+            if (content.getPaddingBottom() != ime) {
+                content.setPadding(0, 0, 0, ime);
+            }
             pushInsets();
             return WindowInsetsCompat.CONSUMED;
         });
@@ -284,8 +386,121 @@ public class CatWebFragment extends BaseFragment
                 configObserver, NotificationCenter.appConfigUpdated);
 
         loadState();
-        webView.loadUrl(PAGE);
         return fragmentView = content;
+    }
+
+    /**
+     * First fully-visible frame of this tab. Creating the WebView here keeps
+     * app startup free of a renderer process, a file parse and the JS boot for
+     * a tab the user may never open.
+     */
+    @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        ensureWebView();
+        if (webView != null) {
+            webView.onResume();
+            pushedTop = pushedBottom = pushedNav = -1;
+            applyTabsVisibility();
+            pushInsets();
+            pushTheme();
+        }
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void ensureWebView() {
+        if (webView != null || content == null) {
+            return;
+        }
+        final android.content.Context context = content.getContext();
+        final int pageBg = org.telegram.ui.ActionBar.Theme.isCurrentThemeDark() ? PAGE_BG : 0xFFFFFFFF;
+        // Must run before the first WebView exists in the process.
+        if (BuildVars.DEBUG_VERSION || ApplicationLoader.isDevServerBuildStatic()) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
+        webView = new WebView(context);
+        final WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        // Local assets change with every app build; caching them past an update
+        // served a stale index.html that pointed at a JS file no longer in the
+        // APK (blank page). The URL carries the version code as well.
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setSupportMultipleWindows(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        // Fixed viewport: no re-layout pass from overview/wide-viewport scaling.
+        settings.setUseWideViewPort(false);
+        settings.setLoadWithOverviewMode(false);
+        // Give the renderer high priority so scrolling and the page's animation
+        // keep their frame budget while other WebViews (bots, payments) are idle.
+        if (Build.VERSION.SDK_INT >= 26) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            settings.setSafeBrowsingEnabled(false);
+        }
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        webView.setBackgroundColor(pageBg);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // Invisible until the page says it has a real frame to show, so its
+        // boot skeleton / blank surface never flashes over the native shell.
+        webView.setAlpha(0f);
+        webView.setVisibility(View.INVISIBLE);
+        webView.addJavascriptInterface(new Bridge(), "CatNative");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Anything evaluated before the document existed was dropped.
+                pushedTop = pushedBottom = pushedNav = -1;
+                pushedTheme = -1;
+                pushedPalette = null;
+                pushInsets();
+                pushTheme();
+                pushConfig();
+                pushState();
+                pushAvatar();
+            }
+        });
+        content.addView(webView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
+
+        // One-time cache drop per app version: an upgraded APK must never run the
+        // previous bundle that its old cached index.html still references.
+        final int pageVersion = SharedConfig.buildVersion();
+        final android.content.SharedPreferences prefs = MessagesController.getGlobalMainSettings();
+        if (prefs.getInt("cat_page_version", 0) != pageVersion) {
+            webView.clearCache(true);
+            prefs.edit().putInt("cat_page_version", pageVersion).apply();
+        }
+        webView.loadUrl(PAGE + "?v=" + pageVersion);
+        // Safety net for a page that cannot signal (old cached bundle, JS error):
+        // show the loaded page instead of leaving the tab on the placeholder.
+        AndroidUtilities.runOnUIThread(readyFallback, 8000);
+    }
+
+    /** Called by the page after its first real frame; swap the placeholder out. */
+    private void revealPage() {
+        if (webView == null || pageReady) {
+            return;
+        }
+        pageReady = true;
+        AndroidUtilities.cancelRunOnUIThread(readyFallback);
+        webView.setVisibility(View.VISIBLE);
+        webView.animate().alpha(1f).setDuration(180).start();
+        if (placeholder != null) {
+            final View old = placeholder;
+            placeholder = null;
+            old.animate().alpha(0f).setDuration(160).withEndAction(() -> {
+                if (content != null) {
+                    content.removeView(old);
+                }
+            }).start();
+        }
     }
 
     private void pushInsets() {
@@ -296,9 +511,10 @@ public class CatWebFragment extends BaseFragment
         // a page that already starts below it counted it twice.
         final int top = Math.max(0, insetTop - content.getTop());
         // The floating main bar lives outside the WebView; reserve its strip so
-        // fixed footers end above it. While a page sheet is open the bar slides
-        // away, so only the navigation bar is left to clear.
-        final int bottom = insetBottom + (hasMainTabs && !sheetOpen
+        // fixed footers end above it. While a sheet is open or the page is on
+        // an inner screen the bar slides away, so only the navigation bar is
+        // left to clear.
+        final int bottom = insetBottom + (tabsBarVisible()
                 ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) : 0);
         final int topCss = Math.max(0, Math.round(top / AndroidUtilities.density));
         final int bottomCss = Math.max(0, Math.round(bottom / AndroidUtilities.density));
@@ -328,12 +544,57 @@ public class CatWebFragment extends BaseFragment
             return;
         }
         final boolean dark = org.telegram.ui.ActionBar.Theme.isCurrentThemeDark();
-        final int v = dark ? 1 : 0;
-        if (v == pushedTheme) {
+        if (content != null) {
+            content.setBackgroundColor(dark ? PAGE_BG : 0xFFFFFFFF);
+        }
+        webView.setBackgroundColor(dark ? PAGE_BG : 0xFFFFFFFF);
+        final String palette = buildPalette(dark);
+        if (palette.equals(pushedPalette)) {
             return;
         }
-        pushedTheme = v;
-        webView.evaluateJavascript("window.CatSetTheme&&CatSetTheme(" + dark + ")", null);
+        pushedPalette = palette;
+        pushedTheme = dark ? 1 : 0;
+        webView.evaluateJavascript("window.CatApplyTheme&&CatApplyTheme(" + palette + ")", null);
+    }
+
+    /** The page wears the app's own theme, not a fixed Cat palette. */
+    private static String buildPalette(boolean dark) {
+        try {
+            final JSONObject p = new JSONObject();
+            p.put("dark", dark);
+            p.put("bg", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhite)));
+            p.put("bgGray", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundGray)));
+            p.put("text", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteBlackText)));
+            p.put("subtext", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteGrayText)));
+            p.put("hint", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteHintText)));
+            p.put("fill", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteInputField)));
+            p.put("link", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteBlueText)));
+            p.put("accent", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_featuredStickers_addButton)));
+            p.put("accentText", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_featuredStickers_buttonText)));
+            p.put("separator", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_divider)));
+            p.put("bar", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_actionBarDefault)));
+            p.put("barText", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_actionBarDefaultTitle)));
+            p.put("dialog", css(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_dialogBackground)));
+            return p.toString();
+        } catch (Exception e) {
+            return "{\"dark\":" + dark + "}";
+        }
+    }
+
+    private static String css(int color) {
+        return String.format(java.util.Locale.US, "#%06X", color & 0xFFFFFF);
+    }
+
+    /** The bar is up only when neither a sheet nor an inner page is asking it away. */
+    private boolean tabsBarVisible() {
+        return hasMainTabs && !sheetOpen && !tabsHidden;
+    }
+
+    /** One place decides the bar's visibility, so sheet and page never fight. */
+    private void applyTabsVisibility() {
+        if (mainTabsController != null) {
+            mainTabsController.setTabsVisible(tabsBarVisible());
+        }
     }
 
     private void setSheetOpen(boolean open) {
@@ -341,9 +602,16 @@ public class CatWebFragment extends BaseFragment
             return;
         }
         sheetOpen = open;
-        if (mainTabsController != null) {
-            mainTabsController.setTabsVisible(!open);
+        applyTabsVisibility();
+        pushInsets();
+    }
+
+    private void setTabsHidden(boolean hidden) {
+        if (tabsHidden == hidden) {
+            return;
         }
+        tabsHidden = hidden;
+        applyTabsVisibility();
         pushInsets();
     }
 
@@ -354,7 +622,8 @@ public class CatWebFragment extends BaseFragment
         }
         if (webView != null) {
             webView.evaluateJavascript(
-                    "(function(){var o=document.getElementById('ov');"
+                    "(function(){if(window.CatDismissSheet&&CatDismissSheet())return;"
+                            + "var o=document.getElementById('ov');"
                             + "if(o)o.classList.remove('s')})()", null);
         }
         setSheetOpen(false);
@@ -408,9 +677,15 @@ public class CatWebFragment extends BaseFragment
             final JSONObject json = new JSONObject();
             final TLRPC.User user = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
             json.put("balance", StarsController.getInstance(UserConfig.selectedAccount).getBalance(false));
+            // The page hotlinks public assets (gift artwork), which are served by
+            // the deployment's public web listener, not by MTProto.
+            json.put("webBase", org.telegram.messenger.ApplicationLoader.isDevServerBuildStatic()
+                    ? "https://public.dev.cr0.ir" : "https://cr0.ir");
             if (user != null) {
                 json.put("id", user.id);
                 json.put("name", UserObject.getUserName(user));
+                final String username = UserObject.getPublicUsername(user);
+                json.put("username", username != null ? username : "");
                 TLRPC.UserFull full = ratingFull;
                 if (full == null) {
                     full = MessagesController.getInstance(UserConfig.selectedAccount).getUserFull(user.id);
@@ -423,6 +698,10 @@ public class CatWebFragment extends BaseFragment
                     json.put("floor", rating.current_level_stars);
                 }
             }
+            final JSONObject perf = perfHint();
+            if (perf != null) {
+                json.put("perf", perf);
+            }
             if (avatarData != null) {
                 json.put("photo", avatarData);
             }
@@ -432,6 +711,23 @@ public class CatWebFragment extends BaseFragment
         }
         webView.evaluateJavascript(
                 "window.CatApplyState&&CatApplyState(" + stateJson + ")", null);
+    }
+
+    /** Real device numbers so the page picks its render tier (perf.ts). */
+    private static JSONObject perfHint() {
+        try {
+            final JSONObject o = new JSONObject();
+            o.put("cores", Runtime.getRuntime().availableProcessors());
+            final ActivityManager am = (ActivityManager) ApplicationLoader.applicationContext
+                    .getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                o.put("memMb", am.getMemoryClass());
+                o.put("lowRam", am.isLowRamDevice());
+            }
+            return o;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
@@ -581,6 +877,9 @@ public class CatWebFragment extends BaseFragment
         if (webView != null) {
             webView.onResume();
             pushedTop = pushedBottom = pushedNav = -1;
+            // Another tab may have brought the bar back; this tab's own state
+            // decides again on resume.
+            applyTabsVisibility();
             pushInsets();
             pushTheme();
         }
@@ -596,6 +895,11 @@ public class CatWebFragment extends BaseFragment
         // bar would leak into the next tab; dismiss the sheet with the page so
         // the bar comes back in step.
         dismissPageSheet();
+        // The bar belongs to the tab host: leaving this tab must never leave it
+        // hidden for the next one, whatever this page's own route was.
+        if (mainTabsController != null) {
+            mainTabsController.setTabsVisible(true);
+        }
         if (webView != null) {
             webView.onPause();
         }
@@ -607,6 +911,8 @@ public class CatWebFragment extends BaseFragment
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        AndroidUtilities.cancelRunOnUIThread(readyFallback);
+        placeholder = null;
         org.telegram.thecat.CatApi.removeMarketListener(marketListener);
         if (themeObserver != null) {
             NotificationCenter.getGlobalInstance().removeObserver(themeObserver,
@@ -632,10 +938,10 @@ public class CatWebFragment extends BaseFragment
     private NotificationCenter.NotificationCenterDelegate themeObserver;
     private NotificationCenter.NotificationCenterDelegate configObserver;
 
-    /** The page is dark regardless of the app theme, so the icons stay white. */
+    /** Dark icons in the light theme's status bar, white in the dark one. */
     @Override
     public boolean isLightStatusBar() {
-        return false;
+        return !org.telegram.ui.ActionBar.Theme.isCurrentThemeDark();
     }
 
     @Override

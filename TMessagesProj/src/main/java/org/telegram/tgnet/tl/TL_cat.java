@@ -59,6 +59,26 @@ public class TL_cat {
     public static final int CONSTRUCTOR_getMyAds           = 0xCB010057;
     public static final int CONSTRUCTOR_buyAd              = 0xCB010058;
     public static final int CONSTRUCTOR_cancelAd           = 0xCB010059;
+    public static final int CONSTRUCTOR_marketListing2     = 0xCB01005A;
+    public static final int CONSTRUCTOR_acceptBid          = 0xCB01005B;
+    public static final int CONSTRUCTOR_myUsernameEntry    = 0xCB01005C;
+    public static final int CONSTRUCTOR_myUsernames        = 0xCB01005D;
+    public static final int CONSTRUCTOR_getMyUsernames     = 0xCB01005E;
+    public static final int CONSTRUCTOR_attachUsername     = 0xCB01005F;
+    public static final int CONSTRUCTOR_myUsernameEntry2   = 0xCB010060;
+    public static final int CONSTRUCTOR_attachTarget       = 0xCB010061;
+    public static final int CONSTRUCTOR_attachTargets      = 0xCB010062;
+    public static final int CONSTRUCTOR_getAttachTargets   = 0xCB010063;
+    public static final int CONSTRUCTOR_detachUsername     = 0xCB010064;
+    public static final int CONSTRUCTOR_takebackQuote      = 0xCB010065;
+    public static final int CONSTRUCTOR_getTakebackQuote   = 0xCB010066;
+    public static final int CONSTRUCTOR_takebackUsername   = 0xCB010067;
+    public static final int CONSTRUCTOR_getInvite          = 0xCB010083;
+    public static final int CONSTRUCTOR_invite             = 0xCB010082;
+    public static final int CONSTRUCTOR_applyInviteCode    = 0xCB010085;
+    public static final int CONSTRUCTOR_inviteResult       = 0xCB010084;
+    public static final int CONSTRUCTOR_inviteMilestone    = 0xCB010080;
+    public static final int CONSTRUCTOR_inviteFriend       = 0xCB010081;
 
     /* ── home config ─────────────────────────────────────────────────── */
 
@@ -119,8 +139,24 @@ public class TL_cat {
         public int ends_at;
         public long top_bid;
         public int bid_count;
+        /** Only set by {@code marketListing2}: fee, source and seller payout. */
+        public int fee_percent;
+        public String source = "";
+        public long origin_peer_id;
+        public String origin_title = "";
+        public long net_amount;
 
         public static TL_marketListing TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            if (constructor == CONSTRUCTOR_marketListing2) {
+                final TL_marketListing2 result = new TL_marketListing2();
+                result.readParams(stream, exception);
+                result.fee_percent = stream.readInt32(exception);
+                result.source = stream.readString(exception);
+                result.origin_peer_id = stream.readInt64(exception);
+                result.origin_title = stream.readString(exception);
+                result.net_amount = stream.readInt64(exception);
+                return result;
+            }
             final TL_marketListing result = TL_marketListing.constructor != constructor ? null : new TL_marketListing();
             return TLdeserialize(TL_marketListing.class, result, stream, constructor, exception);
         }
@@ -134,8 +170,8 @@ public class TL_cat {
             owner = stream.readString(exception);
             owner_id = stream.readInt64(exception);
             tier = stream.readInt32(exception);
-            history = Vector.deserializeLong(stream, exception);
-            offers = Vector.deserialize(stream, TL_marketOffer::TLdeserialize, exception);
+            history = Vector.deserializeLongTolerant(stream, exception);
+            offers = Vector.deserializeTolerant(stream, TL_marketOffer::TLdeserialize, exception);
             my_bid = stream.readInt64(exception);
             sale_mode = stream.readInt32(exception);
             ends_at = stream.readInt32(exception);
@@ -160,6 +196,36 @@ public class TL_cat {
             stream.writeInt32(ends_at);
             stream.writeInt64(top_bid);
             stream.writeInt32(bid_count);
+        }
+    }
+
+    /** Current wire form; adds the fee/source/payout trailer. */
+    public static class TL_marketListing2 extends TL_marketListing {
+        public static final int constructor = CONSTRUCTOR_marketListing2;
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt64(id);
+            stream.writeString(handle);
+            stream.writeInt32(kind);
+            stream.writeInt32(state);
+            stream.writeInt64(price);
+            stream.writeString(owner);
+            stream.writeInt64(owner_id);
+            stream.writeInt32(tier);
+            Vector.serializeLong(stream, history);
+            Vector.serialize(stream, offers);
+            stream.writeInt64(my_bid);
+            stream.writeInt32(sale_mode);
+            stream.writeInt32(ends_at);
+            stream.writeInt64(top_bid);
+            stream.writeInt32(bid_count);
+            stream.writeInt32(fee_percent);
+            stream.writeString(source != null ? source : "");
+            stream.writeInt64(origin_peer_id);
+            stream.writeString(origin_title != null ? origin_title : "");
+            stream.writeInt64(net_amount);
         }
     }
 
@@ -203,7 +269,7 @@ public class TL_cat {
         }
 
         public void readParams(InputSerializedData stream, boolean exception) {
-            items = Vector.deserialize(stream, TL_marketListing::TLdeserialize, exception);
+            items = Vector.deserializeTolerant(stream, TL_marketListing::TLdeserialize, exception);
             total = stream.readInt32(exception);
         }
 
@@ -379,6 +445,436 @@ public class TL_cat {
         }
     }
 
+    /** Seller settles an auction with the current top bid. */
+    public static class TL_cat_acceptBid extends TLMethod<TL_marketListing> {
+        public static final int constructor = CONSTRUCTOR_acceptBid;
+        public long id;
+
+        public TL_marketListing deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_marketListing.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt64(id);
+        }
+    }
+
+    /**
+     * One name owned by the account. {@code source}: user, channel or group.
+     * {@code fee_percent} is 5 for the account and 15 for a channel surrender.
+     * {@code collectible} (only in {@code myUsernameEntry2}) marks a name that
+     * is currently attached to an account or channel as a collection item.
+     */
+    public static class TL_myUsernameEntry extends TLObject {
+        public static final int constructor = CONSTRUCTOR_myUsernameEntry;
+        public int flags;
+        public String username;
+        public String source;
+        public long peer_id;
+        public String title;
+        public int fee_percent;
+        public boolean can_surrender;
+        public boolean collectible;
+        public String reason;
+        /** Constructor actually read off the wire; picks {@code 05c} vs {@code 060}. */
+        public int wireConstructor = CONSTRUCTOR_myUsernameEntry;
+
+        public static TL_myUsernameEntry TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final boolean known = constructor == CONSTRUCTOR_myUsernameEntry || constructor == CONSTRUCTOR_myUsernameEntry2;
+            final TL_myUsernameEntry result = known ? new TL_myUsernameEntry() : null;
+            if (result != null) {
+                result.wireConstructor = constructor;
+            }
+            return TLdeserialize(TL_myUsernameEntry.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            flags = stream.readInt32(exception);
+            username = stream.readString(exception);
+            source = stream.readString(exception);
+            peer_id = stream.readInt64(exception);
+            title = stream.readString(exception);
+            fee_percent = stream.readInt32(exception);
+            can_surrender = stream.readBool(exception);
+            if (wireConstructor == CONSTRUCTOR_myUsernameEntry2) {
+                collectible = stream.readBool(exception);
+            }
+            if (hasFlag(flags, FLAG_0)) {
+                reason = stream.readString(exception);
+            }
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(wireConstructor);
+            flags = setFlag(flags, FLAG_0, reason != null);
+            stream.writeInt32(flags);
+            stream.writeString(username);
+            stream.writeString(source);
+            stream.writeInt64(peer_id);
+            stream.writeString(title);
+            stream.writeInt32(fee_percent);
+            stream.writeBool(can_surrender);
+            if (wireConstructor == CONSTRUCTOR_myUsernameEntry2) {
+                stream.writeBool(collectible);
+            }
+            if (hasFlag(flags, FLAG_0)) {
+                stream.writeString(reason);
+            }
+        }
+    }
+
+    public static class TL_myUsernames extends TLObject {
+        public static final int constructor = CONSTRUCTOR_myUsernames;
+        public ArrayList<String> usernames = new ArrayList<>();
+        public ArrayList<TL_myUsernameEntry> entries = new ArrayList<>();
+
+        public static TL_myUsernames TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_myUsernames result = TL_myUsernames.constructor != constructor ? null : new TL_myUsernames();
+            return TLdeserialize(TL_myUsernames.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            usernames = Vector.deserializeStringTolerant(stream, exception);
+            entries = Vector.deserializeTolerant(stream, TL_myUsernameEntry::TLdeserialize, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            Vector.serializeString(stream, usernames);
+            Vector.serialize(stream, entries);
+        }
+    }
+
+    public static class TL_cat_getMyUsernames extends TLMethod<TL_myUsernames> {
+        public static final int constructor = CONSTRUCTOR_getMyUsernames;
+
+        public TL_myUsernames deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_myUsernames.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+        }
+    }
+
+    /** Re-attaches an owned username NFT: target 0 = account, 1 = channel. */
+    public static class TL_cat_attachUsername extends TLMethod<TL_cat_boolResult> {
+        public static final int constructor = CONSTRUCTOR_attachUsername;
+        public int flags;
+        public String username;
+        public int target;
+        public long channel_id;
+
+        public TL_cat_boolResult deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_cat_boolResult.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, target == 1 && channel_id != 0);
+            stream.writeInt32(flags);
+            stream.writeString(username);
+            stream.writeInt32(target);
+            if (hasFlag(flags, FLAG_0)) {
+                stream.writeInt64(channel_id);
+            }
+        }
+    }
+
+    /** One destination a collectible name can attach to: 0 account, 1 channel, 2 group. */
+    public static class TL_attachTarget extends TLObject {
+        public static final int constructor = CONSTRUCTOR_attachTarget;
+        public int flags;
+        public int kind;
+        public long id;
+        public String title;
+        public String username;
+
+        public static TL_attachTarget TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_attachTarget result = TL_attachTarget.constructor != constructor ? null : new TL_attachTarget();
+            return TLdeserialize(TL_attachTarget.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            flags = stream.readInt32(exception);
+            kind = stream.readInt32(exception);
+            id = stream.readInt64(exception);
+            title = stream.readString(exception);
+            if (hasFlag(flags, FLAG_0)) {
+                username = stream.readString(exception);
+            }
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, username != null);
+            stream.writeInt32(flags);
+            stream.writeInt32(kind);
+            stream.writeInt64(id);
+            stream.writeString(title);
+            if (hasFlag(flags, FLAG_0)) {
+                stream.writeString(username);
+            }
+        }
+    }
+
+    public static class TL_attachTargets extends TLObject {
+        public static final int constructor = CONSTRUCTOR_attachTargets;
+        public ArrayList<TL_attachTarget> items = new ArrayList<>();
+
+        public static TL_attachTargets TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_attachTargets result = TL_attachTargets.constructor != constructor ? null : new TL_attachTargets();
+            return TLdeserialize(TL_attachTargets.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            items = Vector.deserializeTolerant(stream, TL_attachTarget::TLdeserialize, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            Vector.serialize(stream, items);
+        }
+    }
+
+    public static class TL_cat_getAttachTargets extends TLMethod<TL_attachTargets> {
+        public static final int constructor = CONSTRUCTOR_getAttachTargets;
+
+        public TL_attachTargets deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_attachTargets.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+        }
+    }
+
+    /** Moves an attached collectible name back into the vault (no fee). */
+    public static class TL_cat_detachUsername extends TLMethod<TL_cat_boolResult> {
+        public static final int constructor = CONSTRUCTOR_detachUsername;
+        public String username;
+
+        public TL_cat_boolResult deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_cat_boolResult.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(username);
+        }
+    }
+
+    /** Cost of taking a surrendered name back out of the market. */
+    public static class TL_takebackQuote extends TLObject {
+        public static final int constructor = CONSTRUCTOR_takebackQuote;
+        public long purchase_price;
+        public long gas_fee;
+
+        public static TL_takebackQuote TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_takebackQuote result = TL_takebackQuote.constructor != constructor ? null : new TL_takebackQuote();
+            return TLdeserialize(TL_takebackQuote.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            purchase_price = stream.readInt64(exception);
+            gas_fee = stream.readInt64(exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt64(purchase_price);
+            stream.writeInt64(gas_fee);
+        }
+    }
+
+    public static class TL_cat_getTakebackQuote extends TLMethod<TL_takebackQuote> {
+        public static final int constructor = CONSTRUCTOR_getTakebackQuote;
+
+        public TL_takebackQuote deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_takebackQuote.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+        }
+    }
+
+    public static class TL_cat_takebackUsername extends TLMethod<TL_cat_boolResult> {
+        public static final int constructor = CONSTRUCTOR_takebackUsername;
+        public String username;
+
+        public TL_cat_boolResult deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_cat_boolResult.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(username);
+        }
+    }
+
+    public static class TL_cat_boolResult extends TLObject {
+        public boolean value;
+
+        public static TL_cat_boolResult TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_cat_boolResult result = new TL_cat_boolResult();
+            result.value = constructor == 0x997275B5;
+            return result;
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(value ? 0x997275B5 : 0xBC799737);
+        }
+    }
+
+    /* ── invite ─────────────────────────────────────────────────────── */
+
+    /** One inviter milestone: {@code count} active invites grant {@code points}. */
+    public static class TL_inviteMilestone extends TLObject {
+        public static final int constructor = CONSTRUCTOR_inviteMilestone;
+        public int count;
+        public int points;
+
+        public static TL_inviteMilestone TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_inviteMilestone result = TL_inviteMilestone.constructor != constructor ? null : new TL_inviteMilestone();
+            return TLdeserialize(TL_inviteMilestone.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            count = stream.readInt32(exception);
+            points = stream.readInt32(exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt32(count);
+            stream.writeInt32(points);
+        }
+    }
+
+    /** One invited friend; {@code active} becomes 1 after their first activity. */
+    public static class TL_inviteFriend extends TLObject {
+        public static final int constructor = CONSTRUCTOR_inviteFriend;
+        public String name;
+        public int active;
+        public int points;
+
+        public static TL_inviteFriend TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_inviteFriend result = TL_inviteFriend.constructor != constructor ? null : new TL_inviteFriend();
+            return TLdeserialize(TL_inviteFriend.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            name = stream.readString(exception);
+            active = stream.readInt32(exception);
+            points = stream.readInt32(exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(name);
+            stream.writeInt32(active);
+            stream.writeInt32(points);
+        }
+    }
+
+    /**
+     * The caller's invite state. {@code applied} is 0/1 and, when 1,
+     * {@code applied_code} and {@code reward} describe the code they entered.
+     */
+    public static class TL_cat_invite extends TLObject {
+        public static final int constructor = CONSTRUCTOR_invite;
+        public String code;
+        public String link;
+        public int active;
+        public int applied;
+        public int reward;
+        public String applied_code;
+        public ArrayList<TL_inviteMilestone> milestones = new ArrayList<>();
+        public ArrayList<TL_inviteFriend> friends = new ArrayList<>();
+
+        public static TL_cat_invite TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_cat_invite result = TL_cat_invite.constructor != constructor ? null : new TL_cat_invite();
+            return TLdeserialize(TL_cat_invite.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            code = stream.readString(exception);
+            link = stream.readString(exception);
+            active = stream.readInt32(exception);
+            applied = stream.readInt32(exception);
+            reward = stream.readInt32(exception);
+            applied_code = stream.readString(exception);
+            milestones = Vector.deserializeTolerant(stream, TL_inviteMilestone::TLdeserialize, exception);
+            friends = Vector.deserializeTolerant(stream, TL_inviteFriend::TLdeserialize, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(code);
+            stream.writeString(link);
+            stream.writeInt32(active);
+            stream.writeInt32(applied);
+            stream.writeInt32(reward);
+            stream.writeString(applied_code);
+            Vector.serialize(stream, milestones);
+            Vector.serialize(stream, friends);
+        }
+    }
+
+    public static class TL_cat_getInvite extends TLMethod<TL_cat_invite> {
+        public static final int constructor = CONSTRUCTOR_getInvite;
+
+        public TL_cat_invite deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_cat_invite.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+        }
+    }
+
+    /** Result of entering a friend's code: 1 = accepted, reward in points. */
+    public static class TL_inviteResult extends TLObject {
+        public static final int constructor = CONSTRUCTOR_inviteResult;
+        public int ok;
+        public int reward;
+        public String message;
+
+        public static TL_inviteResult TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_inviteResult result = TL_inviteResult.constructor != constructor ? null : new TL_inviteResult();
+            return TLdeserialize(TL_inviteResult.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            ok = stream.readInt32(exception);
+            reward = stream.readInt32(exception);
+            message = stream.readString(exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt32(ok);
+            stream.writeInt32(reward);
+            stream.writeString(message);
+        }
+    }
+
+    public static class TL_cat_applyInviteCode extends TLMethod<TL_inviteResult> {
+        public static final int constructor = CONSTRUCTOR_applyInviteCode;
+        public String code;
+
+        public TL_inviteResult deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_inviteResult.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(code);
+        }
+    }
+
     /* ── wallet ─────────────────────────────────────────────────────── */
 
     /** The caller's custodial wallet: address, spendable balance, escrowed. */
@@ -484,7 +980,7 @@ public class TL_cat {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             kind = stream.readInt32(exception);
-            entries = Vector.deserialize(stream, TL_leaderboardEntry::TLdeserialize, exception);
+            entries = Vector.deserializeTolerant(stream, TL_leaderboardEntry::TLdeserialize, exception);
         }
 
         public void serializeToStream(OutputSerializedData stream) {
@@ -607,7 +1103,7 @@ public class TL_cat {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             slot = stream.readString(exception);
-            items = Vector.deserialize(stream, TL_ad::TLdeserialize, exception);
+            items = Vector.deserializeTolerant(stream, TL_ad::TLdeserialize, exception);
             total = stream.readInt32(exception);
         }
 
@@ -774,7 +1270,7 @@ public class TL_cat {
         }
 
         public void readParams(InputSerializedData stream, boolean exception) {
-            items = Vector.deserialize(stream, TL_serviceItem::TLdeserialize, exception);
+            items = Vector.deserializeTolerant(stream, TL_serviceItem::TLdeserialize, exception);
         }
 
         public void serializeToStream(OutputSerializedData stream) {
