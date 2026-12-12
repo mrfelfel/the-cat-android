@@ -16,6 +16,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_cat;
 import org.telegram.tgnet.tl.TL_wallet;
