@@ -49,7 +49,6 @@
             return card;
         });
     };
-
 })();
 
 /*
@@ -296,7 +295,146 @@
             render([], list);
         });
     };
+
+    /* ── Tomo: transfer and receive, one state machine each ──────────── */
+
+    function asText(value) {
+        return value == null ? '' : String(value);
+    }
+
+    function asNumber(value) {
+        var n = Number(value);
+        return isFinite(n) ? n : 0;
+    }
+
+    function errorMessage(error, fallback) {
+        if (error && typeof error === 'object') {
+            if (error.message) {
+                return String(error.message);
+            }
+            if (error.code) {
+                return String(error.code);
+            }
+        }
+        return fallback;
+    }
+
+    function tomoToNano(text) {
+        var clean = asText(text).replace(/[۰-۹]/g, function (d) {
+            return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+        }).replace(/[,\s٬]/g, '');
+        if (!/^\d+(\.\d{1,9})?$/.test(clean)) {
+            return 0;
+        }
+        var parts = clean.split('.');
+        var fraction = (parts[1] || '') + '000000000';
+        return Number(parts[0]) * 1e9 + Number(fraction.slice(0, 9));
+    }
+
+    function field(parent, label, input) {
+        var wrap = el('div', 'margin-bottom:12px');
+        wrap.appendChild(el('div', 'font-size:12px;color:#8a8f98;margin-bottom:6px', label));
+        wrap.appendChild(input);
+        parent.appendChild(wrap);
+        return wrap;
+    }
+
+    function inputBox(placeholder, type) {
+        var input = el('input', 'width:100%;box-sizing:border-box;padding:10px;border-radius:12px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;font-size:14px');
+        input.type = type || 'text';
+        input.placeholder = placeholder;
+        return input;
+    }
+
+    window.catTransfer = function () {
+        var body = window.catSheet({ title: 'انتقال تومو' });
+        var to = inputBox('گیرنده: @username یا شناسهٔ عددی');
+        var amount = inputBox('مبلغ به تومو', 'text');
+        var note = inputBox('یادداشت (اختیاری)');
+        field(body, 'گیرنده', to);
+        field(body, 'مبلغ', amount);
+        field(body, 'یادداشت', note);
+        var status = el('div', 'min-height:18px;font-size:12px;color:#f28b82;margin-bottom:10px', '');
+        body.appendChild(status);
+        var submit = el('button', 'width:100%;padding:12px;border:0;border-radius:14px;background:#3a7bfd;color:#fff;font-size:14px', 'ادامه');
+        body.appendChild(submit);
+        var busy = false;
+        submit.onclick = function () {
+            if (busy) {
+                return;
+            }
+            status.textContent = '';
+            var recipient = asText(to.value).trim();
+            var nano = tomoToNano(amount.value);
+            if (!recipient) {
+                status.textContent = 'گیرنده را وارد کن';
+                return;
+            }
+            if (nano < 1000000) {
+                status.textContent = 'حداقل ۰٫۰۰۱ تومو';
+                return;
+            }
+            if (asText(note.value).length > 128) {
+                status.textContent = 'یادداشت حداکثر ۱۲۸ کاراکتر';
+                return;
+            }
+            busy = true;
+            submit.textContent = 'در حال ارسال…';
+            var payload = { amount: nano, comment: asText(note.value).trim() };
+            if (/^\d+$/.test(recipient)) {
+                payload.toUserId = Number(recipient);
+            } else {
+                payload.toUsername = recipient.replace(/^@/, '');
+            }
+            bridgeCall('transfer', payload).then(function () {
+                busy = false;
+                submit.textContent = 'ارسال شد';
+                status.style.color = '#6ee7a8';
+                status.textContent = 'انتقال انجام شد.';
+            }).catch(function (error) {
+                busy = false;
+                submit.textContent = 'ادامه';
+                status.style.color = '#f28b82';
+                status.textContent = errorMessage(error, 'انتقال انجام نشد');
+            });
+        };
+    };
+
+    window.catReceive = function () {
+        var body = window.catSheet({ title: 'دریافت تومو' });
+        var box = el('div', 'padding:10px;text-align:center;color:#8a8f98;font-size:12px', 'در حال بارگذاری…');
+        body.appendChild(box);
+        bridgeCall('wallet', {}).then(function (wallet) {
+            box.innerHTML = '';
+            var address = asText(wallet && wallet.address);
+            if (!address) {
+                box.textContent = 'کیف پولت هنوز ساخته نشده';
+                return;
+            }
+            var code = el('div', 'direction:ltr;word-break:break-all;padding:12px;border-radius:12px;background:rgba(127,127,127,.12);font-size:12px;margin-bottom:12px;text-align:center', address);
+            body.appendChild(code);
+            var copy = el('button', 'width:100%;padding:12px;border:0;border-radius:14px;background:#3a7bfd;color:#fff', 'کپی آدرس');
+            copy.onclick = function () {
+                try {
+                    var area = document.createElement('textarea');
+                    area.value = address;
+                    document.body.appendChild(area);
+                    area.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(area);
+                    copy.textContent = 'کپی شد';
+                } catch (error) {
+                    copy.textContent = 'کپی نشد';
+                }
+            };
+            body.appendChild(copy);
+        }).catch(function (error) {
+            box.textContent = errorMessage(error, 'آدرس کیف پول در دسترس نیست');
+        });
+    };
+
 })();
+
 /*
  * Layout guard for every sheet.
  *
