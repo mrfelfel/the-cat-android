@@ -86,7 +86,7 @@ const HOME_DEFAULT={
   ],
   /* Games open bot mini apps; the link itself is server data. */
   games:[
-    {id:'dots',title:'نقطه‌خط',sub:'دو نفره یا مقابل ربات',players:'۲ نفر',reward:40,tier:3,cat:0,icon:'game',badge:'داغ',link:'cat://miniapp/catgamesbot?startapp=dots',on:true},
+    {id:'dots',title:'نقطه‌خط',sub:'دو نفره یا مقابل ربات',players:'۲ نفر',reward:40,tier:3,cat:0,icon:'game',badge:'داغ',link:'cat://miniapp/mycat?startapp=dots',on:true},
     {id:'mafia',title:'مافیا',sub:'بازی گروهی با گرداننده خودکار',players:'۸ تا ۱۵ نفر',reward:120,tier:1,cat:0,icon:'users',badge:'جدید',link:'cat://miniapp/mafiabot?startapp=table',on:true},
     {id:'word',title:'حدس کلمه',sub:'کلمه‌ی مخفی را پیدا کن',players:'۱ نفر',reward:25,tier:2,cat:1,icon:'text',badge:'',link:'cat://miniapp/wordbot',fallback:'cr0.ir/wordbot',on:true},
     {id:'speed',title:'مسابقه سرعت',sub:'سریع‌ترین پاسخ برنده است',players:'۲ تا ۶ نفر',reward:60,tier:1,cat:0,icon:'bolt',badge:'',link:'cat://miniapp/speedbot',on:true}
