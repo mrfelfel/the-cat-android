@@ -188,7 +188,7 @@
         closeAny();
         var opts = options || {};
         activeSheet = el('div', 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:flex-end');
-        var panel = el('div', 'width:100%;max-height:82vh;overflow:auto;background:#15181d;color:#eef;border-radius:20px 20px 0 0;padding:16px 14px calc(20px + env(safe-area-inset-bottom));font-family:inherit');
+        var panel = el('div', 'width:100%;max-height:82vh;overflow:auto;background:#15181d;color:#eef;border-radius:20px 20px 0 0;padding:16px 14px calc(20px + var(--san,0px));font-family:inherit');
         var head = el('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px');
         head.appendChild(el('b', 'font-size:15px', opts.title || ''));
         var closeButton = el('button', 'border:0;background:transparent;color:#8a8f98;font-size:13px', 'بستن');
