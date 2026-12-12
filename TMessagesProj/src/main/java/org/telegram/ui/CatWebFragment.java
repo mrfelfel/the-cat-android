@@ -807,27 +807,52 @@ public class CatWebFragment extends BaseFragment
             if (botName.isEmpty()) {
                 return;
             }
+            final String payload = startApp;
             final TLObject obj = getMessagesController().getUserOrChat(botName);
-            if (!(obj instanceof TLRPC.User)) {
-                toastOnPanel("بات پیدا نشد");
+            if (obj instanceof TLRPC.User) {
+                openMiniAppSheet((TLRPC.User) obj, botName, payload);
                 return;
             }
-            final TLRPC.User bot = (TLRPC.User) obj;
-            final org.telegram.ui.bots.WebViewRequestProps props = org.telegram.ui.bots.WebViewRequestProps.of(
-                    currentAccount, bot.id, bot.id, botName, null,
-                    org.telegram.ui.bots.BotWebViewAttachedSheet.TYPE_SIMPLE_WEB_VIEW_BUTTON,
-                    0, 0L, false, null, false, startApp, bot,
-                    org.telegram.ui.bots.BotWebViewSheet.FLAG_FROM_SIDE_MENU, false, false);
-            final org.telegram.ui.bots.BotWebViewSheet sheet =
-                    new org.telegram.ui.bots.BotWebViewSheet(getParentActivity(), getResourceProvider());
-            sheet.setNeedsContext(false);
-            sheet.setDefaultFullsize(false);
-            sheet.setParentActivity(getParentActivity());
-            sheet.requestWebView(this, props);
-            sheet.show();
+            // A game opened from the page may point at a bot this account never
+            // talked to, so it is not in the local cache. Resolve it by username
+            // first — that is what "the bot starts if it was never started"
+            // means: the resolve caches the user and the webview opens.
+            final TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+            req.username = botName;
+            getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (response instanceof TLRPC.TL_contacts_resolvedPeer) {
+                    final TLRPC.TL_contacts_resolvedPeer resolved = (TLRPC.TL_contacts_resolvedPeer) response;
+                    getMessagesController().putUsers(resolved.users, false);
+                    getMessagesController().putChats(resolved.chats, false);
+                    if (resolved.peer instanceof TLRPC.TL_peerUser) {
+                        final TLRPC.User user = getMessagesController().getUser(((TLRPC.TL_peerUser) resolved.peer).user_id);
+                        if (user != null) {
+                            openMiniAppSheet(user, botName, payload);
+                            return;
+                        }
+                    }
+                }
+                toastOnPanel("بات پیدا نشد");
+            }));
         } catch (Exception e) {
             toastOnPanel("مینی‌اپ باز نشد");
         }
+    }
+
+    /** Opens the bot's web app sheet for one mini-app payload. */
+    private void openMiniAppSheet(TLRPC.User bot, String botName, String startApp) {
+        final org.telegram.ui.bots.WebViewRequestProps props = org.telegram.ui.bots.WebViewRequestProps.of(
+                currentAccount, bot.id, bot.id, botName, null,
+                org.telegram.ui.bots.BotWebViewAttachedSheet.TYPE_SIMPLE_WEB_VIEW_BUTTON,
+                0, 0L, false, null, false, startApp, bot,
+                org.telegram.ui.bots.BotWebViewSheet.FLAG_FROM_SIDE_MENU, false, false);
+        final org.telegram.ui.bots.BotWebViewSheet sheet =
+                new org.telegram.ui.bots.BotWebViewSheet(getParentActivity(), getResourceProvider());
+        sheet.setNeedsContext(false);
+        sheet.setDefaultFullsize(false);
+        sheet.setParentActivity(getParentActivity());
+        sheet.requestWebView(this, props);
+        sheet.show();
     }
 
     /** Small feedback without leaving the page. */
