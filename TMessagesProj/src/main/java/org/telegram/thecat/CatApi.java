@@ -1,9 +1,14 @@
 package org.telegram.thecat;
 
+import android.graphics.Bitmap;
+import android.util.Base64;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ImageLocation;
+import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
@@ -14,9 +19,13 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_cat;
 import org.telegram.tgnet.tl.TL_wallet;
+import org.telegram.ui.Components.AvatarDrawable;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The Cat tab's data API: one entry point for every {@code cat.*} and
@@ -117,6 +126,8 @@ public final class CatApi {
             case "buy": buy(args, cb); break;
             case "bid": bid(args, cb); break;
             case "withdraw": withdraw(args, cb); break;
+            case "acceptBid": acceptBid(args, cb); break;
+            case "attachUsername": attachUsername(args, cb); break;
             case "myItems": myItems(args, cb); break;
             case "surrender": surrender(args, cb); break;
             case "wallet": wallet(cb); break;
@@ -132,7 +143,17 @@ public final class CatApi {
             case "createCheckout": createCheckout(args, cb); break;
             case "resolveUser": resolveUser(args, cb); break;
             case "getUsers": getUsers(args, cb); break;
+            case "searchPeers": searchPeers(args, cb); break;
+            case "avatar": avatar(args, cb); break;
             case "myUsernames": myUsernames(cb); break;
+            case "attachTargets": attachTargets(cb); break;
+            case "detachUsername": detachUsername(args, cb); break;
+            case "takebackQuote": takebackQuote(cb); break;
+            case "takeback": takeback(args, cb); break;
+            case "myGifts": myGifts(args, cb); break;
+            case "setGiftPrice": setGiftPrice(args, cb); break;
+            case "invite": invite(cb); break;
+            case "applyInviteCode": applyInviteCode(args, cb); break;
             default:
                 post(cb, null, "METHOD_NOT_FOUND", "این قابلیت روی این نسخه فعال نیست");
         }
@@ -147,7 +168,11 @@ public final class CatApi {
                 final JSONObject cfg = jsonValueToJson(((TL_cat.TL_homeConfig) response).config);
                 if (cfg != null) {
                     CatHomeConfig.store(cfg.toString());
-                    ok(cb, cfg);
+                    // The page must see the same document the app pushes: the
+                    // server JSON with the flavor policy (features.market,
+                    // hideWallet) folded in. Returning the raw config let a
+                    // page refresh undo that policy.
+                    ok(cb, effectiveConfig(cfg));
                     return;
                 }
             }
@@ -167,6 +192,18 @@ public final class CatApi {
                 ok(cb, new JSONObject());
             }
         });
+    }
+
+    /** The stored document after {@link CatHomeConfig#effectiveJson()} policy. */
+    private static JSONObject effectiveConfig(JSONObject fallback) {
+        final String effective = CatHomeConfig.effectiveJson();
+        if (effective != null) {
+            try {
+                return new JSONObject(effective);
+            } catch (JSONException ignored) {
+            }
+        }
+        return fallback;
     }
 
     /* ── market ─────────────────────────────────────────────────────── */
@@ -241,6 +278,36 @@ public final class CatApi {
         final TL_cat.TL_cat_withdrawBid req = new TL_cat.TL_cat_withdrawBid();
         req.id = args.optLong("id", 0);
         send(req, listingAction(cb));
+    }
+
+    private static void acceptBid(JSONObject args, final Cb cb) {
+        final TL_cat.TL_cat_acceptBid req = new TL_cat.TL_cat_acceptBid();
+        req.id = args.optLong("id", 0);
+        send(req, listingAction(cb));
+    }
+
+    private static void attachUsername(JSONObject args, final Cb cb) {
+        final TL_cat.TL_cat_attachUsername req = new TL_cat.TL_cat_attachUsername();
+        req.username = args.optString("username", "");
+        req.target = args.optInt("target", 0);
+        req.channel_id = args.optLong("channelId", 0);
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_cat_boolResult)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            try {
+                final JSONObject o = new JSONObject();
+                o.put("ok", ((TL_cat.TL_cat_boolResult) response).value);
+                ok(cb, o);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
     }
 
     private static void myItems(JSONObject args, final Cb cb) {
@@ -353,6 +420,7 @@ public final class CatApi {
         o.put("txHash", tx.tx_hash != null ? tx.tx_hash : "");
         long peerId = 0;
         String peerName = "";
+        String peerUsername = "";
         String address = "";
         if (tx.peer instanceof TL_wallet.TL_walletTransactionPeerUser) {
             final TL_wallet.TL_walletTransactionPeerUser p = (TL_wallet.TL_walletTransactionPeerUser) tx.peer;
@@ -360,6 +428,10 @@ public final class CatApi {
             address = p.address != null ? p.address : "";
             final TLRPC.User u = findUser(all.users, p.user_id);
             peerName = u != null ? UserObject.getUserName(u) : "";
+            if (u != null) {
+                final String un = UserObject.getPublicUsername(u);
+                peerUsername = un != null ? un : "";
+            }
         } else if (tx.peer instanceof TL_wallet.TL_walletTransactionPeerAddress) {
             address = ((TL_wallet.TL_walletTransactionPeerAddress) tx.peer).address;
         } else if (tx.peer instanceof TL_wallet.TL_walletTransactionPeerOnramp) {
@@ -377,6 +449,7 @@ public final class CatApi {
         }
         o.put("peerId", peerId);
         o.put("peerName", peerName);
+        o.put("peerUsername", peerUsername);
         o.put("address", address != null ? address : "");
         return o;
     }
@@ -803,11 +876,17 @@ public final class CatApi {
                 cb.done(null, error);
                 return;
             }
-            if (!(response instanceof TLRPC.TL_users)) {
-                cb.done(new ArrayList<>(), null);
-                return;
+            // users.getUsers answers with a bare Vector<User>, not TL_users.
+            final ArrayList<TLRPC.User> users = new ArrayList<>();
+            if (response instanceof TLRPC.TL_users) {
+                users.addAll(((TLRPC.TL_users) response).users);
+            } else if (response instanceof org.telegram.tgnet.Vector) {
+                for (Object o : ((org.telegram.tgnet.Vector<?>) response).objects) {
+                    if (o instanceof TLRPC.User) {
+                        users.add((TLRPC.User) o);
+                    }
+                }
             }
-            final ArrayList<TLRPC.User> users = ((TLRPC.TL_users) response).users;
             for (TLRPC.User u : users) {
                 mc.putUser(u, false);
             }
@@ -856,7 +935,207 @@ public final class CatApi {
         return o;
     }
 
+    /** Recipient autocomplete: contacts + a username fallback. */
+    private static void searchPeers(JSONObject args, final Cb cb) {
+        final String raw = args.optString("q", "").trim();
+        final int limit = Math.max(1, Math.min(50, args.optInt("limit", 20)));
+        final String q = raw.replace("@", "");
+        if (q.length() < 3) {
+            ok(cb, emptyItems());
+            return;
+        }
+        final TLRPC.TL_contacts_search req = new TLRPC.TL_contacts_search();
+        req.q = q;
+        req.limit = limit;
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TLRPC.TL_contacts_found)) {
+                ok(cb, emptyItems());
+                return;
+            }
+            final TLRPC.TL_contacts_found found = (TLRPC.TL_contacts_found) response;
+            final MessagesController mc = MessagesController.getInstance(account());
+            try {
+                final JSONArray items = new JSONArray();
+                final long self = UserConfig.getInstance(account()).getClientUserId();
+                for (TLRPC.User u : found.users) {
+                    if (u.id == self) {
+                        continue;
+                    }
+                    mc.putUser(u, false);
+                    items.put(peerJson(u));
+                }
+                if (items.length() == 0 && q.matches("[a-zA-Z][a-zA-Z0-9_]{2,}")) {
+                    resolveUsername(q, cb);
+                    return;
+                }
+                final JSONObject out = new JSONObject();
+                out.put("items", items);
+                ok(cb, out);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    private static JSONObject emptyItems() {
+        final JSONObject out = new JSONObject();
+        try {
+            out.put("items", new JSONArray());
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    private static void resolveUsername(String username, final Cb cb) {
+        final TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+        req.username = username;
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TLRPC.TL_contacts_resolvedPeer)) {
+                ok(cb, emptyItems());
+                return;
+            }
+            final TLRPC.TL_contacts_resolvedPeer peer = (TLRPC.TL_contacts_resolvedPeer) response;
+            try {
+                final JSONArray items = new JSONArray();
+                for (TLRPC.User u : peer.users) {
+                    MessagesController.getInstance(account()).putUser(u, false);
+                    items.put(peerJson(u));
+                }
+                final JSONObject out = new JSONObject();
+                out.put("items", items);
+                ok(cb, out);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    private static JSONObject peerJson(TLRPC.User u) throws JSONException {
+        final JSONObject o = new JSONObject();
+        o.put("id", u.id);
+        o.put("name", UserObject.getUserName(u));
+        String username = null;
+        for (TLRPC.TL_username un : u.usernames) {
+            if (un.active && un.username != null && !un.username.isEmpty()) {
+                username = un.username;
+                break;
+            }
+        }
+        if (username == null) {
+            username = UserObject.getPublicUsername(u);
+        }
+        o.put("username", username != null ? username : "");
+        o.put("photo", u.photo != null);
+        o.put("kind", "user");
+        return o;
+    }
+
+    private static final HashMap<Long, String> avatarCache = new HashMap<>();
+
+    /** Small profile photo as a data URI; "{}" means no photo (use initials). */
+    private static void avatar(JSONObject args, final Cb cb) {
+        final long id = args.optLong("userId", 0);
+        if (id == 0) {
+            post(cb, null, "PEER_ID_INVALID", messageFor("PEER_ID_INVALID"));
+            return;
+        }
+        synchronized (avatarCache) {
+            if (avatarCache.containsKey(id)) {
+                try {
+                    ok(cb, new JSONObject().put("dataUrl", avatarCache.get(id)));
+                } catch (JSONException ignored) {
+                }
+                return;
+            }
+        }
+        final TLRPC.User user = MessagesController.getInstance(account()).getUser(id);
+        if (user == null || user.photo == null) {
+            synchronized (avatarCache) {
+                avatarCache.put(id, "");
+            }
+            try {
+                ok(cb, new JSONObject().put("dataUrl", ""));
+            } catch (JSONException ignored) {
+            }
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            final ImageReceiver receiver = new ImageReceiver();
+            final AtomicBoolean done = new AtomicBoolean(false);
+            receiver.setDelegate((r, set, thumb, memCache) -> {
+                if (!set || thumb || !done.compareAndSet(false, true)) {
+                    return;
+                }
+                String data = "";
+                final Bitmap bitmap = r.getBitmap();
+                if (bitmap != null) {
+                    final ByteArrayOutputStream os = new ByteArrayOutputStream();
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, os);
+                    data = "data:image/jpeg;base64,"
+                            + Base64.encodeToString(os.toByteArray(), Base64.NO_WRAP);
+                }
+                synchronized (avatarCache) {
+                    avatarCache.put(id, data);
+                }
+                r.clearImage();
+                try {
+                    ok(cb, new JSONObject().put("dataUrl", data));
+                } catch (JSONException ignored) {
+                }
+            });
+            receiver.setImage(ImageLocation.getForUser(user, ImageLocation.TYPE_SMALL), "100_100",
+                    new AvatarDrawable(user), null, user, 0);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (done.compareAndSet(false, true)) {
+                    synchronized (avatarCache) {
+                        avatarCache.put(id, "");
+                    }
+                    try {
+                        ok(cb, new JSONObject().put("dataUrl", ""));
+                    } catch (JSONException ignored) {
+                    }
+                    receiver.clearImage();
+                }
+            }, 2500);
+        });
+    }
+
     private static void myUsernames(final Cb cb) {
+        final TL_cat.TL_cat_getMyUsernames req = new TL_cat.TL_cat_getMyUsernames();
+        send(req, (response, error) -> {
+            if (error == null && response instanceof TL_cat.TL_myUsernames) {
+                final TL_cat.TL_myUsernames list = (TL_cat.TL_myUsernames) response;
+                try {
+                    final JSONObject o = new JSONObject();
+                    final JSONArray names = new JSONArray();
+                    for (String n : list.usernames) {
+                        names.put(n);
+                    }
+                    final JSONArray entries = new JSONArray();
+                    for (TL_cat.TL_myUsernameEntry e : list.entries) {
+                        entries.put(myUsernameEntryJson(e));
+                    }
+                    o.put("usernames", names);
+                    o.put("entries", entries);
+                    ok(cb, o);
+                    return;
+                } catch (JSONException ignored) {
+                }
+            }
+            myUsernamesFromAccount(cb);
+        });
+    }
+
+    /** Old servers lack cat.getMyUsernames; the account vector still answers. */
+    private static void myUsernamesFromAccount(final Cb cb) {
         final TLRPC.User user = UserConfig.getInstance(account()).getCurrentUser();
         try {
             final JSONObject o = new JSONObject();
@@ -872,10 +1151,257 @@ public final class CatApi {
                 }
             }
             o.put("usernames", list);
+            o.put("entries", new JSONArray());
             ok(cb, o);
         } catch (JSONException e) {
             post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
         }
+    }
+
+    private static JSONObject myUsernameEntryJson(TL_cat.TL_myUsernameEntry e) throws JSONException {
+        final JSONObject o = new JSONObject();
+        o.put("username", e.username != null ? e.username : "");
+        o.put("source", e.source != null ? e.source : "user");
+        o.put("peerId", e.peer_id);
+        o.put("title", e.title != null ? e.title : "");
+        o.put("feePercent", e.fee_percent);
+        o.put("canSurrender", e.can_surrender);
+        o.put("collectible", e.collectible);
+        o.put("reason", e.reason != null ? e.reason : "");
+        return o;
+    }
+
+    /** Places a collectible name may be attached to; the account comes first. */
+    private static void attachTargets(final Cb cb) {
+        final TL_cat.TL_cat_getAttachTargets req = new TL_cat.TL_cat_getAttachTargets();
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_attachTargets)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            try {
+                final JSONArray items = new JSONArray();
+                for (TL_cat.TL_attachTarget t : ((TL_cat.TL_attachTargets) response).items) {
+                    final JSONObject o = new JSONObject();
+                    o.put("kind", t.kind);
+                    o.put("id", t.id);
+                    o.put("title", t.title != null ? t.title : "");
+                    o.put("username", t.username != null ? t.username : "");
+                    items.put(o);
+                }
+                ok(cb, new JSONObject().put("items", items));
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    private static void detachUsername(JSONObject args, final Cb cb) {
+        final TL_cat.TL_cat_detachUsername req = new TL_cat.TL_cat_detachUsername();
+        req.username = args.optString("username", "");
+        send(req, boolAction(cb));
+    }
+
+    private static void takebackQuote(final Cb cb) {
+        final TL_cat.TL_cat_getTakebackQuote req = new TL_cat.TL_cat_getTakebackQuote();
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_takebackQuote)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            final TL_cat.TL_takebackQuote q = (TL_cat.TL_takebackQuote) response;
+            try {
+                final JSONObject o = new JSONObject();
+                o.put("purchasePrice", q.purchase_price);
+                o.put("gasFee", q.gas_fee);
+                o.put("total", q.purchase_price + q.gas_fee);
+                ok(cb, o);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    private static void takeback(JSONObject args, final Cb cb) {
+        final TL_cat.TL_cat_takebackUsername req = new TL_cat.TL_cat_takebackUsername();
+        req.username = args.optString("username", "");
+        send(req, boolAction(cb));
+    }
+
+    private static RequestDelegate boolAction(final Cb cb) {
+        return (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_cat_boolResult)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            try {
+                ok(cb, new JSONObject().put("ok", ((TL_cat.TL_cat_boolResult) response).value));
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        };
+    }
+
+    /* ── invite ─────────────────────────────────────────────────────── */
+
+    /* ── gifts ──────────────────────────────────────────────────────── */
+
+    /**
+     * The caller's saved gifts (the ones the panel can put on sale). Only the
+     * fields the page renders are projected: the saved reference, the gift's
+     * identity, its price and which lifecycle actions are unlocked.
+     */
+    private static void myGifts(JSONObject args, final Cb cb) {
+        final TL_stars.getSavedStarGifts req = new TL_stars.getSavedStarGifts();
+        req.peer = new TLRPC.TL_inputPeerSelf();
+        req.offset = args.optString("offset", "");
+        req.limit = args.optInt("limit", 50);
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_stars.TL_payments_savedStarGifts)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            final TL_stars.TL_payments_savedStarGifts page = (TL_stars.TL_payments_savedStarGifts) response;
+            try {
+                final JSONObject o = new JSONObject();
+                o.put("count", page.count);
+                o.put("nextOffset", page.next_offset != null ? page.next_offset : "");
+                final JSONArray items = new JSONArray();
+                for (TL_stars.SavedStarGift saved : page.gifts) {
+                    final JSONObject x = new JSONObject();
+                    x.put("savedId", saved.saved_id);
+                    x.put("msgId", saved.msg_id);
+                    x.put("date", saved.date);
+                    x.put("canResell", saved.can_resell_at);
+                    x.put("canExport", saved.can_export_at);
+                    x.put("canTransfer", saved.can_transfer_at);
+                    if (saved.gift != null) {
+                        x.put("giftId", saved.gift.id);
+                        x.put("title", saved.gift.title != null ? saved.gift.title : "");
+                        x.put("stars", saved.gift.stars);
+                        x.put("convertStars", saved.gift.convert_stars);
+                    }
+                    items.put(x);
+                }
+                o.put("items", items);
+                ok(cb, o);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    /** Lists a gift for resale at {@code stars}, or delists it when 0. */
+    private static void setGiftPrice(JSONObject args, final Cb cb) {
+        final int msgId = args.optInt("msgId", 0);
+        final long stars = args.optLong("stars", 0);
+        if (msgId == 0 || stars < 0) {
+            post(cb, null, "INPUT_REQUEST_INVALID", messageFor("INPUT_REQUEST_INVALID"));
+            return;
+        }
+        final TL_stars.updateStarGiftPrice req = new TL_stars.updateStarGiftPrice();
+        final TL_stars.TL_inputSavedStarGiftUser ref = new TL_stars.TL_inputSavedStarGiftUser();
+        ref.msg_id = msgId;
+        req.stargift = ref;
+        req.resell_amount = TL_stars.StarsAmount.ofStars(stars);
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            try {
+                ok(cb, new JSONObject().put("listed", stars > 0).put("stars", stars));
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    private static void invite(final Cb cb) {
+        final TL_cat.TL_cat_getInvite req = new TL_cat.TL_cat_getInvite();
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_cat_invite)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            final TL_cat.TL_cat_invite inv = (TL_cat.TL_cat_invite) response;
+            try {
+                final JSONObject o = new JSONObject();
+                o.put("code", inv.code != null ? inv.code : "");
+                o.put("link", inv.link != null ? inv.link : "");
+                o.put("active", inv.active);
+                o.put("applied", inv.applied != 0);
+                o.put("reward", inv.reward);
+                o.put("appliedCode", inv.applied_code != null ? inv.applied_code : "");
+                final JSONArray milestones = new JSONArray();
+                for (TL_cat.TL_inviteMilestone m : inv.milestones) {
+                    final JSONObject x = new JSONObject();
+                    x.put("count", m.count);
+                    x.put("currency", m.currency != null ? m.currency : "");
+                    x.put("amount", m.amount);
+                    milestones.put(x);
+                }
+                o.put("milestones", milestones);
+                final JSONArray friends = new JSONArray();
+                for (TL_cat.TL_inviteFriend f : inv.friends) {
+                    final JSONObject x = new JSONObject();
+                    x.put("name", f.name != null ? f.name : "");
+                    x.put("active", f.active != 0);
+                    x.put("points", f.points);
+                    friends.put(x);
+                }
+                o.put("friends", friends);
+                o.put("total", friends.length());
+                ok(cb, o);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    private static void applyInviteCode(JSONObject args, final Cb cb) {
+        final TL_cat.TL_cat_applyInviteCode req = new TL_cat.TL_cat_applyInviteCode();
+        req.code = args.optString("code", "").trim();
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_inviteResult)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            final TL_cat.TL_inviteResult r = (TL_cat.TL_inviteResult) response;
+            try {
+                final JSONObject o = new JSONObject();
+                o.put("ok", r.ok != 0);
+                o.put("reward", r.reward);
+                o.put("message", r.message != null ? r.message : "");
+                ok(cb, o);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
     }
 
     /* ── JSON shapes ────────────────────────────────────────────────── */
@@ -926,6 +1452,11 @@ public final class CatApi {
             o.put("endsAt", l.ends_at);
             o.put("topBid", l.top_bid);
             o.put("bidCount", l.bid_count);
+            o.put("feePercent", l.fee_percent);
+            o.put("source", l.source != null ? l.source : "");
+            o.put("originPeerId", l.origin_peer_id);
+            o.put("originTitle", l.origin_title != null ? l.origin_title : "");
+            o.put("netAmount", l.net_amount);
             return o;
         } catch (JSONException e) {
             return new JSONObject();
@@ -1030,12 +1561,29 @@ public final class CatApi {
             case "BID_TOO_LOW": return "پیشنهاد باید از بالاترین پیشنهاد فعلی بیشتر باشد";
             case "BALANCE_TOO_LOW": return "موجودی کافی نداری";
             case "PEER_ID_INVALID": return "گیرندهٔ انتقال معتبر نیست";
+            case "PEER_WALLET_UNAVAILABLE":
+            case "WALLET_NOT_CREATED":
+            case "USER_WALLET_MISSING":
+            case "CAT_WALLET_NOT_CREATED":
+                return "کیف پول گیرنده هنوز ساخته نشده";
             case "NOT_OWNER": return "این آیتم مال تو نیست";
             case "ALREADY_LISTED": return "این آیتم از قبل در بازار است";
+            case "LISTING_HAS_BIDS": return "پیشنهاد باز دارد؛ اول تسویه یا پس بگیرید";
+            case "CAT_USERNAME_LISTED": return "آگهی فعال است؛ اول لغو کنید";
+            case "CHAT_ADMIN_REQUIRED": return "حق تغییر اطلاعات کانال را ندارید";
+            case "USERNAME_OCCUPIED": return "این نام قبلاً گرفته شده";
+            case "USERNAME_INVALID": return "نام کاربری نامعتبر است";
+            case "CHAT_NOT_MODIFIED": return "تغییری اعمال نشد";
             case "NOT_LISTED": return "این آیتم در بازار نیست";
             case "CAT_MARKET_SELLER_UNAVAILABLE": return "فروشندهٔ این آگهی در دسترس نیست";
             case "CAT_USERNAME_NOT_OWNED": return "این یوزرنیم مال تو نیست";
             case "CAT_SURRENDER_UNAVAILABLE": return "تسلیم یوزرنیم الان ممکن نیست";
+            case "CAT_USERNAME_COLLECTIBLE": return "این نام دارایی است؛ از «قطع» استفاده کن";
+            case "CAT_USERNAME_ATTACHED": return "این نام به حساب یا کانال وصل است؛ اول قطعش کن";
+            case "CAT_CHANNEL_OWNER_REQUIRED": return "فقط سازندهٔ کانال می‌تواند نام را وصل کند";
+            case "CAT_CHANNEL_NOT_PUBLIC": return "کانال باید از قبل عمومی با یوزرنیم باشد";
+            case "USERNAMES_TOO_MANY": return "سقف نام‌های کلکسیونی این حساب پر است";
+            case "CAT_USERNAME_TAKEBACK_REQUIRED": return "اول باید نام را با خرید بازگشتی بردارید";
             case "CAT_LEADERBOARD_UNAVAILABLE": return "جدول برترین‌ها فعال نیست";
             case "CAT_ADS_UNAVAILABLE": return "خرید تبلیغ در این نسخه فعال نیست";
             case "AD_NOT_FOUND": return "این تبلیغ پیدا نشد";
@@ -1047,6 +1595,11 @@ public final class CatApi {
             case "CAT_CHECKOUT_UNAVAILABLE": return "پرداخت به‌زودی وصل می‌شود";
             case "NO_BID": return "پیشنهاد بازی از تو نیست";
             case "USER_ID_INVALID": return "کاربر پیدا نشد";
+            case "INVITE_CODE_INVALID": return "کد دعوت معتبر نیست";
+            case "INVITE_CODE_NOT_FOUND": return "این کد دعوت پیدا نشد";
+            case "INVITE_CODE_ALREADY_APPLIED": return "قبلاً یک کد دعوت ثبت کرده‌ای";
+            case "INVITE_SELF_CODE": return "نمی‌توانی کد خودت را وارد کنی";
+            case "INVITE_UNAVAILABLE": return "دعوت فعلاً در دسترس نیست";
             case "METHOD_NOT_FOUND": return "این قابلیت روی این نسخه فعال نیست";
             default: return "خطای نامشخص";
         }
