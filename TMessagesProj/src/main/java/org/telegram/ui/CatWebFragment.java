@@ -10,6 +10,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -39,7 +41,10 @@ import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Stars.StarsController;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.HashMap;
 
 /**
  * The Cat tab, drawn by the local design page in {@code assets/cat}.
@@ -58,8 +63,186 @@ import java.io.ByteArrayOutputStream;
 public class CatWebFragment extends BaseFragment
         implements MainTabsActivity.TabFragmentDelegate {
 
-    private static final String PAGE = "file:///android_asset/cat-react/index.html";
+    /**
+     * The page is served from a virtual HTTPS origin, not {@code file://}.
+     *
+     * <p>Android WebView gives a {@code file://} document an opaque origin, so
+     * {@code localStorage} throws and the page's last-good boot cache silently
+     * never stored anything: every open started cold, and a slow first read
+     * left the default layout on screen. A real origin also makes the page a
+     * secure context (clipboard, and sane caching). Every request for this
+     * host is answered from RAM by {@link PageAssets}; nothing reaches the
+     * network.
+     */
+    private static final String PAGE_ORIGIN = "https://cat.local";
+    private static final String PAGE = PAGE_ORIGIN + "/index.html";
     private static final int PAGE_BG = 0xFF17212b;
+    /** Temporary diagnostics tag; remove once the first-load sync issue is fixed. */
+    private static final String DIAG = "CatWebDiag";
+
+    /**
+     * The page's packaged files, read out of the APK once per process and then
+     * served from RAM.
+     *
+     * <p>Each WebView (re)load otherwise went back through AssetManager for
+     * the 740 KB bundle and the 290 KB star animation. They never change
+     * inside one APK build — the URL carries the version code and the cache is
+     * dropped once per version — so the renderer now gets a byte array. The
+     * interception callback runs on the WebView's IO thread, never the UI
+     * thread, and the map is only touched from there and from the prime
+     * thread.
+     */
+    /** What {@link CatPageBundle} needs from the archive reader, and nothing else. */
+    static final class PageAssetsAccess {
+        static HashMap<String, byte[]> unpack(byte[] zip) {
+            return PageAssets.unpack(zip);
+        }
+    }
+
+    private static final class PageAssets {
+        private static final HashMap<String, byte[]> cache = new HashMap<>();
+        /**
+         * The downloaded bundle, when one is installed. It is read once into RAM
+         * and shadowed over the APK assets, so the app ships a page it can
+         * replace from the server without a rebuild.
+         *
+         * <p>A download is the whole bundle, never a file: a partial update
+         * would have to reason about which hashed script index.html names, and
+         * the point of the archive is that those names move together.
+         */
+        private static volatile HashMap<String, byte[]> installed;
+
+        static byte[] get(Context context, String relative) {
+            synchronized (cache) {
+                final byte[] hit = cache.get(relative);
+                if (hit != null) {
+                    return hit;
+                }
+                // The installed bundle shadows the APK assets, but showing it
+                // in the same breath as the cache miss keeps this one lookup:
+                // a downloaded page and a shipped one never both answer.
+                final HashMap<String, byte[]> page = installed;
+                if (page != null) {
+                    final byte[] hitDownloaded = page.get(relative);
+                    if (hitDownloaded != null) {
+                        return hitDownloaded;
+                    }
+                }
+            }
+            byte[] data = null;
+            try (InputStream in = context.getAssets().open("cat-react/" + relative)) {
+                final ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
+                final byte[] buffer = new byte[16384];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                }
+                data = out.toByteArray();
+            } catch (Exception ignored) {
+            }
+            if (data != null) {
+                synchronized (cache) {
+                    cache.put(relative, data);
+                }
+            }
+            return data;
+        }
+
+        /**
+         * Installs a downloaded bundle. Called after the zip has been verified
+         * and unpacked, so this only swaps what {@link #get} answers.
+         *
+         * <p>The per-file cache is dropped in the same step: it holds the
+         * previous bundle's bytes under the same names.
+         */
+        static void install(HashMap<String, byte[]> files) {
+            synchronized (cache) {
+                cache.clear();
+            }
+            installed = files;
+        }
+
+        /** The files a zip carried, or null when it is not a usable bundle. */
+        static HashMap<String, byte[]> unpack(byte[] zip) {
+            final HashMap<String, byte[]> files = new HashMap<>();
+            try (java.util.zip.ZipInputStream in =
+                         new java.util.zip.ZipInputStream(new ByteArrayInputStream(zip))) {
+                final byte[] buffer = new byte[16384];
+                java.util.zip.ZipEntry entry;
+                while ((entry = in.getNextEntry()) != null) {
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    // Android hands the entry through a stream that must not be
+                    // closed before the whole body is read, so read to the end
+                    // of this entry and then continue the loop.
+                    final ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
+                    int n;
+                    while ((n = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, n);
+                    }
+                    String name = entry.getName();
+                    // Archives built on another machine may carry ./ or a
+                    // leading slash; both resolve to the same page path.
+                    while (name.startsWith("./") || name.startsWith("/")) {
+                        name = name.substring(name.startsWith("./") ? 2 : 1);
+                    }
+                    if (name.isEmpty()) {
+                        continue;
+                    }
+                    files.put(name, out.toByteArray());
+                }
+            } catch (Exception e) {
+                return null;
+            }
+            // The shell is the bundle's own proof, exactly as the server
+            // requires it of an upload.
+            if (!files.containsKey("index.html")) {
+                return null;
+            }
+            return files;
+        }
+
+        /**
+         * Reads the shell and the scripts it names before the page asks for
+         * them.
+         *
+         * <p>The hashed filename is read out of index.html rather than written
+         * here: it changes on every build, and a copy hard-coded in Java went
+         * stale the moment the page was rebuilt — the shell then referenced a
+         * script the APK no longer carried, and every key the page needed was
+         * read off disk on the load path instead of from RAM.
+         */
+        static void prime(Context context) {
+            final byte[] shell = get(context, "index.html");
+            get(context, "assets/star-data.js");
+            if (shell == null) {
+                return;
+            }
+            final java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("src=[\"']\\.?/?(assets/[^\"']+\\.js)[\"']")
+                    .matcher(new String(shell, java.nio.charset.StandardCharsets.UTF_8));
+            while (m.find()) {
+                get(context, m.group(1));
+            }
+        }
+
+        static String mimeOf(String relative) {
+            if (relative.endsWith(".html")) {
+                return "text/html";
+            }
+            if (relative.endsWith(".js")) {
+                return "application/javascript";
+            }
+            if (relative.endsWith(".json")) {
+                return "application/json";
+            }
+            if (relative.endsWith(".css")) {
+                return "text/css";
+            }
+            return "application/octet-stream";
+        }
+    }
 
     private WebView webView;
     private View placeholder;
@@ -83,12 +266,27 @@ public class CatWebFragment extends BaseFragment
     /** The full user arrives over the network; the cache alone may not know the rating yet. */
     private TLRPC.UserFull ratingFull;
     private ImageReceiver avatarReceiver;
+    /**
+     * Market events that arrived while the tab was parked. Each push makes the
+     * page re-render its feed, so evaluating them against a paused WebView was
+     * pure background work; they are replayed in one batch on resume.
+     */
+    private final java.util.ArrayList<String> pendingMarket = new java.util.ArrayList<>();
+
     /** Pushed market events, forwarded to the page as CatMarketUpdate. */
     private final org.telegram.thecat.CatApi.MarketListener marketListener = update -> {
-        if (webView != null && update != null) {
-            webView.evaluateJavascript(
-                    "window.CatMarketUpdate&&CatMarketUpdate(" + update + ")", null);
+        if (update == null) {
+            return;
         }
+        final String json = update.toString();
+        if (webView == null || isPaused()) {
+            if (pendingMarket.size() < 64) {
+                pendingMarket.add(json);
+            }
+            return;
+        }
+        webView.evaluateJavascript(
+                "window.CatMarketUpdate&&CatMarketUpdate(" + json + ")", null);
     };
 
     public CatWebFragment() {
@@ -133,6 +331,28 @@ public class CatWebFragment extends BaseFragment
         }
 
         /**
+         * Which bundle is running: the downloaded archive's digest and upload
+         * time, or the APK's when nothing was replaced. The page's own about
+         * screen reads it; null when there is nothing to say.
+         */
+        @JavascriptInterface
+        public String pageBundle() {
+            return CatPageBundle.status(ApplicationLoader.applicationContext);
+        }
+
+        /** Drops a downloaded bundle and reloads, returning to the APK's page. */
+        @JavascriptInterface
+        public void resetPageBundle() {
+            CatPageBundle.clear(ApplicationLoader.applicationContext);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (webView != null) {
+                    PageAssets.install(null);
+                    webView.loadUrl(PAGE + "?v=" + pageVersion());
+                }
+            });
+        }
+
+        /**
          * One panel call. The page keeps the id; the answer arrives as
          * {@code window.CatResult(id, ok, json)}. On failure the JSON carries
          * {@code code} (SCREAMING_SNAKE) and {@code message} (Persian).
@@ -146,6 +366,9 @@ public class CatWebFragment extends BaseFragment
                 args = new org.json.JSONObject();
             }
             org.telegram.thecat.CatApi.call(method, args, (data, code, message) -> {
+                android.util.Log.i(DIAG, "call " + method + (code == null
+                        ? " ok " + (data != null ? data.toString() : "")
+                        : " err " + code + "/" + message));
                 final org.json.JSONObject result = data != null ? data : new org.json.JSONObject();
                 if (code != null) {
                     try {
@@ -397,6 +620,10 @@ public class CatWebFragment extends BaseFragment
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
+        // Start the four home reads now, on the network threads, so the page's
+        // first screen finds them ready (or in flight) when its boot ends; the
+        // state is re-pushed once they all answered.
+        org.telegram.thecat.CatApi.prefetchBoot(this::pushState);
         ensureWebView();
         if (webView != null) {
             webView.onResume();
@@ -422,15 +649,19 @@ public class CatWebFragment extends BaseFragment
         final WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(true);
+        // The page is served from PAGE_ORIGIN out of RAM; nothing on disk is
+        // reachable from it, so file:// access stays off.
+        settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        // Local assets change with every app build; caching them past an update
-        // served a stale index.html that pointed at a JS file no longer in the
-        // APK (blank page). The URL carries the version code as well.
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // Local assets live inside the APK and are always read from it; the URL
+        // carries the version code and the cache is dropped once per version, so
+        // stale-page protection does not need LOAD_NO_CACHE. That mode also
+        // disabled the HTTP cache for the page's remote images and gift cards,
+        // which re-fetched them on every open.
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setSupportMultipleWindows(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
         // Fixed viewport: no re-layout pass from overview/wide-viewport scaling.
@@ -438,11 +669,15 @@ public class CatWebFragment extends BaseFragment
         settings.setLoadWithOverviewMode(false);
         // Give the renderer high priority so scrolling and the page's animation
         // keep their frame budget while other WebViews (bots, payments) are idle.
+        // The policy is lowered again in onPause(), so a parked tab cannot
+        // compete with the chats UI for CPU or memory.
         if (Build.VERSION.SDK_INT >= 26) {
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
             settings.setSafeBrowsingEnabled(false);
         }
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // No explicit hardware layer: the WebView is already hardware
+        // accelerated, and forcing a full-screen layer kept a screen-sized
+        // buffer resident and made every invalidate redraw the whole page.
         webView.setBackgroundColor(pageBg);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
@@ -452,9 +687,53 @@ public class CatWebFragment extends BaseFragment
         webView.setAlpha(0f);
         webView.setVisibility(View.INVISIBLE);
         webView.addJavascriptInterface(new Bridge(), "CatNative");
+        // Read the shell and scripts out of the APK before the renderer asks;
+        // getAssets() is a disk read and this keeps it off the load path.
+        org.telegram.messenger.Utilities.globalQueue.postRunnable(
+                () -> PageAssets.prime(ApplicationLoader.applicationContext));
+        // The same for a downloaded bundle: it is read off disk and shadowed
+        // over the APK assets, so the page the tab opens is the newest one the
+        // server offers, not necessarily the one in the APK.
+        CatPageBundle.loadInstalled(ApplicationLoader.applicationContext);
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView view, WebResourceRequest request) {
+                try {
+                    final android.net.Uri url = request.getUrl();
+                    if (url != null && PAGE_ORIGIN.equals(url.getScheme() + "://" + url.getHost())) {
+                        String relative = url.getPath();
+                        if (relative == null || relative.isEmpty() || "/".equals(relative)) {
+                            relative = "/index.html";
+                        }
+                        if (relative.startsWith("/")) {
+                            relative = relative.substring(1);
+                        }
+                        final byte[] data = PageAssets.get(
+                                ApplicationLoader.applicationContext, relative);
+                        if (data != null) {
+                            final WebResourceResponse response = new WebResourceResponse(
+                                    PageAssets.mimeOf(relative), "utf-8",
+                                    new ByteArrayInputStream(data));
+                            final HashMap<String, String> headers = new HashMap<>();
+                            headers.put("Cache-Control", "no-cache");
+                            headers.put("Access-Control-Allow-Origin", PAGE_ORIGIN);
+                            response.setResponseHeaders(headers);
+                            return response;
+                        }
+                        // A missing file must be a 404, not a fallthrough to the
+                        // real network (cat.local does not resolve).
+                        return new WebResourceResponse("text/plain", "utf-8",
+                                new ByteArrayInputStream(new byte[0]));
+                    }
+                } catch (Throwable ignored) {
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
+                android.util.Log.i(DIAG, "pageFinished " + url);
                 // Anything evaluated before the document existed was dropped.
                 pushedTop = pushedBottom = pushedNav = -1;
                 pushedTheme = -1;
@@ -464,14 +743,15 @@ public class CatWebFragment extends BaseFragment
                 pushConfig();
                 pushState();
                 pushAvatar();
+                AndroidUtilities.runOnUIThread(CatWebFragment.this::probePage, 3000);
             }
         });
         content.addView(webView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
-        // One-time cache drop per app version: an upgraded APK must never run the
-        // previous bundle that its old cached index.html still references.
-        final int pageVersion = SharedConfig.buildVersion();
+        // One-time cache drop per app install: an upgraded APK must never run
+        // the previous bundle its cached index.html still references.
+        final int pageVersion = pageVersion();
         final android.content.SharedPreferences prefs = MessagesController.getGlobalMainSettings();
         if (prefs.getInt("cat_page_version", 0) != pageVersion) {
             webView.clearCache(true);
@@ -481,6 +761,59 @@ public class CatWebFragment extends BaseFragment
         // Safety net for a page that cannot signal (old cached bundle, JS error):
         // show the loaded page instead of leaving the tab on the placeholder.
         AndroidUtilities.runOnUIThread(readyFallback, 8000);
+        // One update check per open. The manifest is small and the archive is
+        // only fetched when its digest differs, so this is cheap; an install
+        // reloads into the new bundle so a menu change is visible immediately.
+        CatPageBundle.refresh(ApplicationLoader.applicationContext, () -> {
+            if (webView != null) {
+                PageAssets.install(CatPageBundle.installed());
+                webView.loadUrl(PAGE + "?v=" + pageVersion() + "&b=" + System.currentTimeMillis());
+            }
+        });
+    }
+
+    /**
+     * Cache key for the page. The version code alone repeats across local debug
+     * builds, which would keep a previous bundle alive; the install time makes
+     * every APK install its own key.
+     */
+    private static int pageVersion() {
+        try {
+            final android.content.pm.PackageInfo info =
+                    ApplicationLoader.applicationContext.getPackageManager()
+                            .getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
+            return (int) (info.versionCode * 31 + (info.lastUpdateTime / 1000L));
+        } catch (Exception e) {
+            return SharedConfig.buildVersion();
+        }
+    }
+
+    /** Temporary: dumps what the page actually holds, into logcat. */
+    private void probePage() {
+        if (webView == null) {
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){try{"
+                        + "var s=window.CatNative&&window.CatNative.state?window.CatNative.state():'';"
+                        + "var st={};try{st=JSON.parse(s||'{}')}catch(e){}"
+                        + "var ls='';try{ls=localStorage.getItem('cat.state')||''}catch(e){}"
+                        + "return JSON.stringify({len:(s||'').length,authed:!!st.authed,"
+                        + "name:st.name||null,id:st.id||0,photo:!!st.photo,"
+                        + "apply:typeof window.CatApplyState,"
+                        + "bridge:typeof(window.CatNative&&window.CatNative.catCall),"
+                        + "result:typeof window.CatResult,lsLen:ls.length,"
+                        + "lsErr:(function(){try{localStorage.setItem('cat.diag','1');"
+                        + "var v=localStorage.getItem('cat.diag');localStorage.removeItem('cat.diag');"
+                        + "return 'ok:'+v}catch(e){return 'ERR:'+e}})(),"
+                        + "lsKeys:(function(){try{return Object.keys(localStorage).join(',')}catch(e){return 'ERR'}})(),"
+                        + "bootCache:!!window.__catBootCache,"
+                        + "perf:document.documentElement.dataset.perf||null,"
+                        + "hash:location.hash||'',"
+                        + "applyRes:window.__catApplyStateResult||null,"
+                        + "body:(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,400)});"
+                        + "}catch(e){return 'ERR '+e}})()",
+                value -> android.util.Log.i(DIAG, "probe " + value));
     }
 
     /** Called by the page after its first real frame; swap the placeholder out. */
@@ -698,6 +1031,18 @@ public class CatWebFragment extends BaseFragment
                     json.put("floor", rating.current_level_stars);
                 }
             }
+            // The prefetched Tomo wallet, if the loader already answered, so
+            // the first paint carries the balance instead of a placeholder.
+            final JSONObject wallet = org.telegram.thecat.CatApi.cachedWallet();
+            if (wallet != null) {
+                final long balance = wallet.optLong("balance", 0);
+                final long held = wallet.optLong("held", 0);
+                // The boot path reads walletBalance/walletHeld; the live
+                // CatApplyState path maps `held`.
+                json.put("walletBalance", balance);
+                json.put("walletHeld", held);
+                json.put("held", held);
+            }
             final JSONObject perf = perfHint();
             if (perf != null) {
                 json.put("perf", perf);
@@ -706,11 +1051,15 @@ public class CatWebFragment extends BaseFragment
                 json.put("photo", avatarData);
             }
             stateJson = json.toString();
-        } catch (Exception ignore) {
+        } catch (Exception e) {
+            android.util.Log.i(DIAG, "pushState failed " + e);
             return;
         }
+        android.util.Log.i(DIAG, "pushState len=" + stateJson.length()
+                + " user=" + (UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser() != null));
         webView.evaluateJavascript(
-                "window.CatApplyState&&CatApplyState(" + stateJson + ")", null);
+                "window.CatApplyState&&CatApplyState(" + stateJson + ")",
+                value -> android.util.Log.i(DIAG, "applyState returned " + value));
     }
 
     /** Real device numbers so the page picks its render tier (perf.ts). */
@@ -901,16 +1250,34 @@ public class CatWebFragment extends BaseFragment
         super.onResume();
         if (webView != null) {
             webView.onResume();
+            if (Build.VERSION.SDK_INT >= 26) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
             pushedTop = pushedBottom = pushedNav = -1;
             // Another tab may have brought the bar back; this tab's own state
             // decides again on resume.
             applyTabsVisibility();
             pushInsets();
             pushTheme();
+            flushMarketUpdates();
         }
         if (getParentActivity() != null) {
             AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
         }
+    }
+
+    /** Replays parked market events in one evaluation, not one render each. */
+    private void flushMarketUpdates() {
+        if (webView == null || pendingMarket.isEmpty()) {
+            return;
+        }
+        final StringBuilder js = new StringBuilder();
+        for (int a = 0, n = pendingMarket.size(); a < n; a++) {
+            js.append("window.CatMarketUpdate&&CatMarketUpdate(")
+                    .append(pendingMarket.get(a)).append(");");
+        }
+        pendingMarket.clear();
+        webView.evaluateJavascript(js.toString(), null);
     }
 
     @Override
@@ -927,6 +1294,12 @@ public class CatWebFragment extends BaseFragment
         }
         if (webView != null) {
             webView.onPause();
+            // Parked tab: let the system reclaim the renderer under memory
+            // pressure instead of keeping a full-priority page alive next to
+            // the chats UI.
+            if (Build.VERSION.SDK_INT >= 26) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false);
+            }
         }
         if (getParentActivity() != null) {
             AndroidUtilities.removeAdjustResize(getParentActivity(), classGuid);
@@ -938,6 +1311,7 @@ public class CatWebFragment extends BaseFragment
         super.onFragmentDestroy();
         AndroidUtilities.cancelRunOnUIThread(readyFallback);
         placeholder = null;
+        pendingMarket.clear();
         org.telegram.thecat.CatApi.removeMarketListener(marketListener);
         if (themeObserver != null) {
             NotificationCenter.getGlobalInstance().removeObserver(themeObserver,
