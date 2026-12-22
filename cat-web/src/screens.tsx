@@ -2470,11 +2470,16 @@ export function Listing(ctx: Ctx & { id: number }) {
             )}
             {takeback && (
               <div className="offline" style={{ display: 'block', marginTop: 10, lineHeight: 2 }}>
-                <b>این نام سابقهٔ خرید ندارد؛ اول باید خرید بازگشتی انجام شود.</b>
+                <b>این نام سابقهٔ خرید ندارد؛ هزینهٔ انتقال به زنجیره پرداخت نشده.</b>
                 <div style={{ marginTop: 6 }}>
-                  قیمت خرید: {tomo(takeback.quote.purchasePrice)} تومو
-                  <br />کارمزد شبکه: {tomo(takeback.quote.gasFee)} تومو
-                  <br />جمع: <b>{tomo(takeback.quote.total)} تومو</b>
+                  {/* One number: the server reports gas_fee 0 because the same
+                      transfer fee is charged by both buttons, so listing a
+                      separate "کارمزد شبکه" row would invent a second price. */}
+                  هزینهٔ انتقال: <b>{tomo(takeback.quote.purchasePrice)} تومو</b>
+                  {takeback.quote.gasFee > 0
+                    ? <><br />کارمزد شبکه: {tomo(takeback.quote.gasFee)} تومو
+                      <br />جمع: <b>{tomo(takeback.quote.total)} تومو</b></>
+                    : null}
                 </div>
                 <div className="acts half" style={{ marginTop: 10 }}>
                   <button className="b g" disabled={busy} onClick={() => setTakeback(null)}>انصراف</button>
