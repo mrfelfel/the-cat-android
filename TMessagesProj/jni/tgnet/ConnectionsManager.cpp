@@ -3479,6 +3479,15 @@ inline std::string decodeSecret(std::string secret) {
     return base64UrlDecode(secret);
 }
 
+void ConnectionsManager::resetInitVersion() {
+    scheduleTask([&] {
+        for (auto &datacenter : datacenters) {
+            datacenter.second->resetInitVersion();
+        }
+        saveConfig();
+    });
+}
+
 void ConnectionsManager::updateDcSettings(uint32_t dcNum, bool workaround, bool ifLoadingTryAgain) {
     if (workaround) {
         if (updatingDcSettingsWorkaround) {
@@ -3767,6 +3776,18 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
         Datacenter *datacenter = getDatacenterWithId(DEFAULT_DATACENTER_ID);
         if (datacenter != nullptr && datacenter->lastInitVersion != currentVersion) {
             needLoadConfig = true;
+            // The saved init version is the layer the server last saw this
+            // session declare. Only five bootstrap requests ever send
+            // invokeWithLayer, so once that value is on disk the server keeps
+            // judging every later request against it -- including ones whose
+            // constructors only exist in a newer layer. Upgrading from a 229
+            // build then fails to send a reply that is valid on 233, with
+            // CONNECTION_LAYER_INVALID and nothing in the client that reacts
+            // to it. Clearing the value forces a fresh declaration.
+            for (auto &dc : datacenters) {
+                dc.second->resetInitVersion();
+            }
+            saveConfig();
         }
     }
 

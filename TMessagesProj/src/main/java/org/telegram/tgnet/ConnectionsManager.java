@@ -466,6 +466,20 @@ public class ConnectionsManager extends BaseController {
                         sendRequest(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate);
                         return;
                     }
+                    if (error != null && error.code == 400 && Objects.equals(error.text, "CONNECTION_LAYER_INVALID")) {
+                        // The server is judging this request against the layer it
+                        // last saw declared, and the request uses a constructor
+                        // that layer does not have -- which is what an upgrade
+                        // from an older build looks like, since the init version
+                        // outlives the install. Drop it and let the retry carry a
+                        // fresh declaration instead of surfacing a bare failure.
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.d("Reset init version for " + currentAccount + " because of CONNECTION_LAYER_INVALID");
+                        }
+                        native_resetInitVersion(currentAccount);
+                        sendRequest(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate);
+                        return;
+                    }
                     if (resp != null) {
                         resp.networkType = networkType;
                     }
@@ -1038,6 +1052,7 @@ public class ConnectionsManager extends BaseController {
     public static native void native_pauseNetwork(int currentAccount);
     public static native void native_setIpStrategy(int currentAccount, byte value);
     public static native void native_updateDcSettings(int currentAccount);
+    public static native void native_resetInitVersion(int currentAccount);
     public static native void native_moveDatacenter(int currentAccount, int datacenterId);
     public static native void native_setNetworkAvailable(int currentAccount, boolean value, int networkType, boolean slow);
     public static native void native_setNetworkProfile(int currentAccount, int profile);

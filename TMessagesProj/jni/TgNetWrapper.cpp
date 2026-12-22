@@ -298,6 +298,10 @@ void updateDcSettings(JNIEnv *env, jclass c, jint instanceNum) {
     ConnectionsManager::getInstance(instanceNum).updateDcSettings(0, false, false);
 }
 
+void resetInitVersion(JNIEnv *env, jclass c, jint instanceNum) {
+    ConnectionsManager::getInstance(instanceNum).resetInitVersion();
+}
+
 void moveDatacenter(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId) {
     ConnectionsManager::getInstance(instanceNum).moveToDatacenter(datacenterId);
 }
@@ -577,6 +581,7 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_pauseNetwork", "(I)V", (void *) pauseNetwork},
         {"native_resumeNetwork", "(IZ)V", (void *) resumeNetwork},
         {"native_updateDcSettings", "(I)V", (void *) updateDcSettings},
+        {"native_resetInitVersion", "(I)V", (void *) resetInitVersion},
         {"native_moveDatacenter", "(II)V", (void *) moveDatacenter},
         {"native_setIpStrategy", "(IB)V", (void *) setIpStrategy},
         {"native_setNetworkAvailable", "(IZIZ)V", (void *) setNetworkAvailable},
