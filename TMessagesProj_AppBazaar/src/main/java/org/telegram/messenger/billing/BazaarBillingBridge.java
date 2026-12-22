@@ -13,6 +13,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.utils.BillingUtilities;
+import org.telegram.messenger.web.BuildConfig;
 import org.telegram.messenger.web.R;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -63,10 +64,13 @@ public class BazaarBillingBridge implements StoreBillingBridge {
     /**
      * RSA public key from the Bazaar panel (In-App Billing tab). Enables
      * Poolakey's local signature check as a first line of defence; the server
-     * MUST still verify independently.
+     * MUST still verify independently. A brand supplies its own through
+     * brand.json (bazaar_rsa_public_key); the literal below is TheCat's key.
      */
     private static final String BAZAAR_RSA_PUBLIC_KEY =
-            "MIHNMA0GCSqGSIb3DQEBAQUAA4G7ADCBtwKBrwDYzR6TTCgSHqc4XnwB1b0uWUn5/3ek/z1P+qiYYs2e0davkBFXlDIMzZx+qRTsZDNWhdyceDsGUgTCDQBXvF+GoKK/uysaN+uDx6xYKkYNFXngUfNW2OEAYYApbSMTOqV0ZkuayKsquEcPrrUj0nULwQve+JV6bA7gDXbvDyzDG0UdlXvI7GBVXHOFsLVDuuAJgkhiXi795D/BSoFqZwwCe8n+YsnIqUFvP30Y6i8CAwEAAQ==";
+            TextUtils.isEmpty(BuildConfig.BAZAAR_RSA_PUBLIC_KEY)
+                    ? "MIHNMA0GCSqGSIb3DQEBAQUAA4G7ADCBtwKBrwDYzR6TTCgSHqc4XnwB1b0uWUn5/3ek/z1P+qiYYs2e0davkBFXlDIMzZx+qRTsZDNWhdyceDsGUgTCDQBXvF+GoKK/uysaN+uDx6xYKkYNFXngUfNW2OEAYYApbSMTOqV0ZkuayKsquEcPrrUj0nULwQve+JV6bA7gDXbvDyzDG0UdlXvI7GBVXHOFsLVDuuAJgkhiXi795D/BSoFqZwwCe8n+YsnIqUFvP30Y6i8CAwEAAQ=="
+                    : BuildConfig.BAZAAR_RSA_PUBLIC_KEY;
 
     private static final Callback NO_OP_CALLBACK = new Callback() {
         @Override

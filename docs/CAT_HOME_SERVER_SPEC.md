@@ -34,8 +34,10 @@ are `cr0.ir` / `cat://` only (never `t.me`), no Stripe/Play, the page keeps its 
 
 One appConfig key, `cat_home_config`, a JSON document (≤ 32 KB). The app caches it
 per server id in local prefs and pushes it to the page with a new bridge call.
-While the cache is empty the page falls back to the bundled default document in
-`assets/cat/home.default.json` (the current `data.js` layout, moved out as data).
+The React client never renders bundled content when this key is missing: it
+shows skeletons and then an empty state. Only the account profile is always
+rendered from account state. (The legacy bundled page still has its own
+`data.js` fallback and is not the target.)
 
 `MessagesController` already re-reads appConfig on every refresh; the panel
 listener re-pushes when the value changes. A page pull (`CatPull()`) may also
@@ -86,9 +88,12 @@ Section types (closed set, page renders each with its existing layout):
 | `wallet`| `wallet()`             | account state still arrives via `CatApplyState`; never from config |
 | `tiles` | `qg()`                 | order and visibility fully server-set |
 | `car`   | `car(title, cards)`    | card body keyed by `id` (`groups`/`ads`/`hot`/`near`) |
+| `banner`| `banner()`             | image banners; `items[].image` is required (HTTPS, 16:7) |
+| `featured` | `featured()`        | promoted content; `kind` is `account` or `auction` and kinds never mix |
 | `list`  | row list               | optional free section for the server to push one-off lists |
 
-Unknown `t` is ignored (forward compatible). `"on": false` removes the item or
+Unknown `t` is ignored (forward compatible). Banner and featured shapes are in
+[`CAT_WEB_SERVER_REQUIREMENTS.md`](CAT_WEB_SERVER_REQUIREMENTS.md) §1–§2. `"on": false` removes the item or
 section without deleting its block, so toggling is a data edit only.
 
 ### 1.3 App side
@@ -98,7 +103,7 @@ section without deleting its block, so toggling is a data edit only.
 - `CatWebFragment` pushes it on `onPageFinished` and whenever appConfig changes:
   `CatApplyConfig(<json>)`.
 - Page: `bridge.js` stores it in `HOMECFG` and re-runs `show()`; `pages.js` home
-  becomes a pure function of `HOMECFG` with the bundled default as fallback.
+  becomes a pure function of `HOMECFG`; the React client has no bundled content fallback (skeletons + empty state only).
 
 ### 1.4 What stays out of the server
 
@@ -180,7 +185,9 @@ System-wide rule that this panel makes visible:
 - Internal pages (profile, group) title with the handle; the app's native profile
   can still show the account's own display name, but every link, share and market
   surface uses the handle.
-- Share links are `https://cr0.ir/<handle>` (invite links `cr0.ir/?start=<code>`).
+- Share links are `https://cr0.ir/<handle>`. Invite sharing is code-based: the
+  code and the link are sent as separate strings and the code is entered in the
+  app; the client does not parse `?start=` for attribution.
 
 ---
 

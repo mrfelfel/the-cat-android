@@ -3,5 +3,7 @@
   "name_en": "Vibe",
   "name_fa": "وایب",
   "application_id": "com.messenger.vibe",
-  "color": "#751A51"
+  "color": "#751A51",
+  "show_cat_tab": false,
+  "bazaar_rsa_public_key": "MIHNMA0GCSqGSIb3DQEBAQUAA4G7ADCBtwKBrwCS8tV7XX6ekRnu+V1xUiuaBUB6MxAKErwyrV1mywJ5wPRL49tRN+w5HJIzneOens195vXRYAzz4ELEntCt3ztL9VGZa69bQRMUmHy8344qgrcIyXNoXwenVpk4mdDzWoADnXSNbY4338poNrpb0I63n3vO1y3mbGzKFWVn682gQNIfWGw/oa71Rvio2k/N524hydsUJqb+rByf3To1easdp1s7ScqTawwa9sJ5sPUCAwEAAQ=="
 }

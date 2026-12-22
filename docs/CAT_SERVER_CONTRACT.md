@@ -62,8 +62,10 @@ TMessagesProj/src/main/java/org/telegram/tgnet/tl/TL_cat.java
 | `cat_home_config` | JSON object **یا** JSON string | سند چیدمان صفحه‌ی اول + سوییچ‌ها + قیمت‌ها |
 
 این کلید در همان `help.getAppConfig` که بقیه‌ی فلگ‌ها در آن هستند می‌آید.
-کلاینت آن را ذخیره می‌کند و با `CatApplyConfig` به صفحه می‌دهد. تا وقتی این کلید
-نیامده، صفحه از `assets/cat/data.js` (سند داخلی) استفاده می‌کند.
+کلاینت آن را ذخیره می‌کند و با `CatApplyConfig` به صفحه می‌دهد. در نسخهٔ React
+هیچ fallback داخلی وجود ندارد: تا وقتی کلید نیامده اسکلتون/لودینگ و بعد پیام
+«چیدمان نیامده» نمایش داده می‌شود؛ فقط پروفایل کاربر از state حساب رندر می‌شود.
+جزئیات banner/featured و بقیهٔ نیازمندی‌های جدید: `CAT_WEB_SERVER_REQUIREMENTS.md`.
 
 ### ۲.۲ شکل سند
 
@@ -137,6 +139,10 @@ TMessagesProj/src/main/java/org/telegram/tgnet/tl/TL_cat.java
 
 ## ۳. TL — بازار یوزرنیم
 
+> **واحد بازار در نسخهٔ جدید تومو است (نانوتون؛ ۱ تومو = ۱۰^۹ نانوتون و ۱ تومو = ۱ تومان).**
+> متن‌های قدیمی این بخش که «امتیاز» نوشته‌اند legacy هستند؛ برای پیاده‌سازی،
+> `CAT_LEDGER_PLAN.md` و `CAT_WEB_SERVER_REQUIREMENTS.md` (§۵ و §۱۲) مبنا هستند.
+
 همه‌ی متدها زیرمجموعه‌ی `TL_cat` با constructor های بلوک `0xCB01xxxx`:
 
 | متد | constructor | ورودی | خروجی |
@@ -149,6 +155,7 @@ TMessagesProj/src/main/java/org/telegram/tgnet/tl/TL_cat.java
 | `cat.sellMarketItem` | `0xCB010024` | `id`, `price` | `TL_marketListing` |
 | `cat.cancelMarketItem` | `0xCB010025` | `id` | `TL_marketListing` |
 | `cat.getMyMarketItems` | `0xCB010026` | — | `TL_marketListings` |
+| `cat.surrenderUsername` | `0xCB010054` | `username`, `price` | `TL_marketListing` |
 | `cat.getHomeConfig` | `0xCB010001` | — | `TL_homeConfig` (جایگزین appConfig، اختیاری) |
 
 ### ۳.۱ `TL_marketListing` (`0xCB010013`)
@@ -159,7 +166,7 @@ TMessagesProj/src/main/java/org/telegram/tgnet/tl/TL_cat.java
 | `handle` | string | خود یوزرنیم (ASCII) |
 | `kind` | int | 0=username، 1=collectible، 2=number |
 | `state` | int | 0=sale، 1=auction، 2=sold، 3=mine، 4=relisted |
-| `price` | long | قیمت به امتیاز؛ 0 برای sold/mine |
+| `price` | long | قیمت به نانوتون (تومو)؛ 0 برای sold/mine |
 | `owner` | string | هندل مالک (هرگز نام فارسی) |
 | `owner_id` | long | شناسه‌ی عددی مالک |
 | `tier` | int | کمیابی: 0=افسانه‌ای … 4=معمولی |
@@ -172,16 +179,25 @@ TMessagesProj/src/main/java/org/telegram/tgnet/tl/TL_cat.java
 | فیلد | نوع |
 |------|-----|
 | `handle` | string (هندل پیشنهاددهنده) |
-| `amount` | long (امتیاز) |
+| `amount` | long (نانوتون/تومو) |
 | `ago` | string («۲ روز پیش» و…) |
 | `me` | bool |
+
+### ۳.۲.۵ تسلیم یوزرنیم و کارمزد
+
+- یوزرنیم حساب یا کانال/گروهی که مالک/ادمین با `change_info` هست می‌تواند تسلیم
+  شود، از منبع حذف و در escrow بازار قفل شود، بعد آگهی بخورد.
+- کارمزد عادی فروش **۵٪** است؛ تسلیم از کانال/گروه **۱۰٪ اضافه** دارد و فقط در
+  فروش موفق مجموعاً **۱۵٪** کسر می‌شود. لغو/انقضا کارمزد ندارد.
+- جزئیات کامل، فیلدهای جدید آگهی، رفتار rollback و لیست یوزرنیم‌های قابل‌تسلیم:
+  `CAT_WEB_SERVER_REQUIREMENTS.md` §۱۲.
 
 ### ۳.۳ رفتار خرید
 
 - خرید دومرحله‌ای در UI است، ولی روی سیم یک کال (`buyMarketItem`).
 - **فقط سرور موجودی را کم می‌کند.** بعد از خرید، کلاینت موجودی را دوباره می‌خواند.
 - خرید/پیشنهاد نباید از موجودی کاربر بیشتر باشد — سرور باید رد کند.
-- **این ریل داخلی (امتیاز) است و نقدشدنی نیست.** اگر معامله با ارزش واقعی (TON)
+- **ریل داخلی تومو است؛ طبق `CAT_LEDGER_PLAN.md` دارایی درون‌اکوسیستمی است.** اگر معامله با ارزش واقعی (TON)
   لازم شد، سرور یک لینک checkout وب برمی‌گرداند (`createCheckout`) و کلاینت آن را
   در مرورگر سیستم باز می‌کند — نه یک تراکنش درون‌اپی.
 - کلاینت در بیلدهای استور این متدها را اصلاً صدا نمی‌زند (مارکت خاموش است). سرور

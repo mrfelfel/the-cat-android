@@ -271,16 +271,30 @@ tasks.matching { it.name.startsWith('process') && it.name.contains('Dev') && it.
     enabled = false
 }
 
-// A brand carries a new applicationId that is by definition not in
-// google-services.json either, so it hits the same missing-client failure. Same
-// handling as dev: skip the plugin and let hasServices() fall back to no push.
-// Registering a brand's applicationId in the Firebase project (and re-exporting
-// google-services.json) is what turns push on for it; until then this keeps the
-// build working instead of failing the variant.
+// A brand has its own applicationId. Until that package is registered in the
+// Firebase project (and google-services.json re-exported), the plugin hard-fails
+// the variant because no client matches. Skip it in that case and let
+// hasServices() fall back to no push — but only then: once the package is in the
+// JSON, the plugin must run or FCM tokens are never minted.
 if (brandInfo != null) {
-    tasks.matching {
-        it.name.startsWith('process') && it.name.endsWith('GoogleServices')
-    }.configureEach {
-        enabled = false
+    def brandPackage = brandInfo.application_id?.toString()
+    def googleServices = new File(projectDir, "google-services.json")
+    def brandRegistered = false
+    if (googleServices.exists()) {
+        try {
+            def gs = new groovy.json.JsonSlurper().parseText(googleServices.text)
+            brandRegistered = (gs.client ?: []).any { client ->
+                client?.client_info?.android_client_info?.package_name == brandPackage
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+    if (!brandRegistered) {
+        logger.lifecycle("brand '${brandId}': ${brandPackage} is not in google-services.json -- FCM push is off for this build")
+        tasks.matching {
+            it.name.startsWith('process') && it.name.endsWith('GoogleServices')
+        }.configureEach {
+            enabled = false
+        }
     }
 }

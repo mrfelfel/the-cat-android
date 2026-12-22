@@ -72,7 +72,7 @@ function Read-Choice([string]$Prompt, [string[]]$Options, [int]$DefaultIndex = 0
 function Get-DefaultConfig {
     @{
         ServerHost          = '192.168.100.10'
-        ServerPort          = 2398
+        ServerPort          = 30001
         ApiId               = $TestApiId
         ApiHash             = $TestApiHash
         UseTestApi          = $true

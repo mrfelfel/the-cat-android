@@ -4,12 +4,13 @@
     python3 scripts/brand-assets.py brands/vibe
 
 Reads the pack's brand.png (a square source logo) and brand.json, then writes the
-res tree this project's manifest expects into a generated directory that the app
-module wires into its `standalone` and `debug` source sets:
+res tree this project's manifest expects into a generated directory that both
+app modules wire into their build-type source sets:
 
     <pack>/build/res/mipmap-*/ic_launcher{,_round,_foreground,_monochrome}.png
     <pack>/build/res/mipmap-anydpi-v26/ic_launcher{,_round}.xml
     <pack>/build/res/drawable/ic_launcher_background_gradient.xml
+    <pack>/build/res/drawable-*/notification.png
     <pack>/build/res/drawable-nodpi/server_brand.png
     <pack>/build/res/values/strings.xml
 
@@ -78,6 +79,45 @@ def glyph_silhouette(src, size, mark_px):
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     off = (size - mark_px) // 2
     out.paste(glyph, (off, off))
+    return out
+
+
+def glyph_mark(src):
+    """The white mark alone, cropped, at a high resolution for downsampling.
+
+    Notification small icons must be a monochrome silhouette on transparency:
+    Android tints them, so the disc's colour (and any background) has to be
+    dropped. Returns None when the source has no near-white mark.
+    """
+    work_px = 512
+    img = src.resize((work_px, work_px), Image.LANCZOS).convert("RGBA")
+    px = img.load()
+    mask = Image.new("L", (work_px, work_px), 0)
+    mp = mask.load()
+    found = False
+    for y in range(work_px):
+        for x in range(work_px):
+            r, g, b, a = px[x, y]
+            if a > 128 and r > 200 and g > 200 and b > 200:
+                mp[x, y] = a
+                found = True
+    if not found:
+        return None
+    glyph = Image.new("RGBA", (work_px, work_px), (255, 255, 255, 0))
+    glyph.putalpha(mask)
+    return glyph.crop(mask.getbbox())
+
+
+def notification_icon(mark, size, inset=0.06):
+    """Fit the cropped mark into a square status-bar icon with a small inset."""
+    target = max(1, int(round(size * (1 - 2 * inset))))
+    gw, gh = mark.size
+    scale = min(target / gw, target / gh)
+    nw = max(1, int(round(gw * scale)))
+    nh = max(1, int(round(gh * scale)))
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.alpha_composite(mark.resize((nw, nh), Image.LANCZOS),
+                        ((size - nw) // 2, (size - nh) // 2))
     return out
 
 
@@ -212,6 +252,16 @@ def main(pack_dir):
         mono = glyph_silhouette(src, fg_px, mark_px)
         write_png(mono, os.path.join(base, "ic_launcher_monochrome.png"))
 
+    # Status-bar notification icon: the white mark alone, no disc. Android tints
+    # the small icon, so any background would become a solid blob. Overrides the
+    # library's Telegram notification.png in the app module.
+    mark = glyph_mark(src)
+    if mark is not None:
+        for dens, size_px in {"mdpi": 24, "hdpi": 36, "xhdpi": 48,
+                              "xxhdpi": 72, "xxxhdpi": 96}.items():
+            write_png(notification_icon(mark, size_px),
+                      os.path.join(out, "drawable-" + dens, "notification.png"))
+
     write_text(ADAPTIVE_XML, os.path.join(out, "mipmap-anydpi-v26", "ic_launcher.xml"))
     write_text(ADAPTIVE_XML, os.path.join(out, "mipmap-anydpi-v26", "ic_launcher_round.xml"))
     write_text(BACKGROUND_XML % color,
@@ -227,10 +277,13 @@ def main(pack_dir):
     # there, Android 10-11 in dark mode resolves to the library's cat splash.
     write_text(SPLASH_STYLE_NIGHT_XML, os.path.join(out, "values-night-v29", "styles.xml"))
 
+    show_cat_tab = "true" if info.get("show_cat_tab", True) else "false"
     write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
         '    <string name="AppName">%s</string>\n'
-        "</resources>\n" % xml_escape(info["name_en"]),
+        '    <bool name="brand_show_cat_tab">%s</bool>\n'
+        '    <bool name="brand_custom">true</bool>\n'
+        "</resources>\n" % (xml_escape(info["name_en"]), show_cat_tab),
         os.path.join(out, "values", "strings.xml"),
     )
     # The library defines AppName in eleven locales ("The Cat", "کت"). Override

@@ -27,8 +27,14 @@ extra port" — which is why it is a *server layout* fact, not a protocol consta
 and why it belongs behind a flag rather than compiled in for every flavor.
 
 ```c
-const int32_t *defaultPorts = new int32_t[4] {-1, 2398, -1, -1};
+const int32_t *defaultPorts = new int32_t[4] {-1, 30001, -1, -1};
 ```
+
+> **2026-12-10:** index 1 is now `30001`, the Cat server's own port, not `2398`.
+> 2398 was the old server port; probing it after a failed connect only added a
+> socket to a port the server no longer serves (and on inspected networks looked
+> like traffic to an unrelated service). The dev-flavor flag below is unchanged:
+> a dev build still probes nothing at all.
 
 `getCurrentPort()` uses `address->port` only when the entry is `-1`. So the client
 tries, in order: the configured address/port (index 0), then **2398** (index 1),

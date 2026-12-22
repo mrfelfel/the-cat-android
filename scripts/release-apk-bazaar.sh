@@ -4,6 +4,8 @@
 #   scripts/release-apk-bazaar.sh             build + sign + verify BOTH flavors
 #   scripts/release-apk-bazaar.sh --arm       only the ARM-only (small) build
 #   scripts/release-apk-bazaar.sh --fat       only the all-ABIs build
+#   scripts/release-apk-bazaar.sh --arm --brand=vibe
+#                                             Vibe brand pack, store build only
 #   scripts/release-apk-bazaar.sh --skip-build   re-sign existing APKs only
 #                                                (combine with --arm/--fat)
 #
@@ -12,6 +14,8 @@
 #   dist/TheCat-<version>-Bazaar-ARM-ZeroHub.apk  (aarm: armeabi-v7a + arm64-v8a,
 #                                                  ~19 MB smaller)
 #   dist/TheCat-<version>-DEV-Bazaar[-ARM]-ZeroHub.apk
+# With --brand=<id> only the store build is produced, named after the brand:
+#   dist/Vibe-<version>-Bazaar-ARM-ZeroHub.apk
 #
 # The two store files share a versionCode and keystore, so either installs over
 # the other in place. The DEV build is a different applicationId
@@ -52,6 +56,7 @@ STORE_PASS="$(prop RELEASE_STORE_PASSWORD)"
 
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 APKSIGNER="$SDK/build-tools/36.0.0/apksigner"
+APKANALYZER="$SDK/cmdline-tools/latest/bin/apkanalyzer"
 NDK_DIR="$SDK/ndk/27.2.12479018"
 KEYSTORE="TMessagesProj/config/release.keystore"
 OUT_DIR="dist"
@@ -70,17 +75,46 @@ declare -A OUT_NAME_DEV=(
 fail() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
-# --- Flavor selection: default both; --arm / --fat narrow it ---
+# --- Flavor selection: default both; --arm / --fat narrow it; --brand=<id>
+#     picks a brand pack (ARM store build only, like the standalone script) ---
 FLAVORS=(afat aarm)
 SKIP_BUILD=0
+WITH_DEV=1
+BRAND=""
 for arg in "$@"; do
     case "$arg" in
         --arm)        FLAVORS=(aarm) ;;
         --fat)        FLAVORS=(afat) ;;
+        --brand=*)    BRAND="${arg#--brand=}" ;;
         --skip-build) SKIP_BUILD=1 ;;
-        *) fail "Unknown option: $arg (use --arm, --fat, --skip-build)" ;;
+        *) fail "Unknown option: $arg (use --arm, --fat, --brand=<id>, --skip-build)" ;;
     esac
 done
+
+GRADLE_EXTRA=()
+if [ -n "$BRAND" ]; then
+    # A brand ships as the ARM store build; there is no branded dev-server APK.
+    FLAVORS=(aarm)
+    WITH_DEV=0
+    [ -f "brands/$BRAND/brand.json" ] || fail "No brand pack at brands/$BRAND/brand.json"
+    [ -d "brands/$BRAND/build/res" ] \
+        || fail "brands/$BRAND/build/res missing — run: python3 scripts/brand-assets.py brands/$BRAND"
+    BRAND_META="$(PYTHONUNBUFFERED=1 python3 -I -c "
+import json,sys
+d=json.load(open(sys.argv[1]))
+print(d['name_en']); print(d['application_id'])" "brands/$BRAND/brand.json")"
+    BRAND_NAME="$(printf '%s' "$BRAND_META" | sed -n 1p)"
+    BRAND_APPID="$(printf '%s' "$BRAND_META" | sed -n 2p)"
+    GRADLE_EXTRA+=("-Pbrand=$BRAND")
+    OUT_NAME=(
+        [aarm]="${BRAND_NAME}-${VERSION}-Bazaar-ARM-ZeroHub.apk"
+        [afat]="${BRAND_NAME}-${VERSION}-Bazaar-ZeroHub.apk"
+    )
+    OUT_NAME_DEV=(
+        [aarm]="${BRAND_NAME}-${VERSION}-DEV-Bazaar-ARM-ZeroHub.apk"
+        [afat]="${BRAND_NAME}-${VERSION}-DEV-Bazaar-ZeroHub.apk"
+    )
+fi
 
 # JDK: Gradle 8.11 supports Java 17..23 — newer (e.g. Homebrew openjdk 27
 # after a brew upgrade) breaks :buildSrc config. Honor RELEASE_JAVA_HOME,
@@ -173,7 +207,9 @@ GRADLE_TASKS=()
 for flavor in "${FLAVORS[@]}"; do
     cap="$(cap_of "$flavor")"
     GRADLE_TASKS+=(":TMessagesProj_AppBazaar:assemble${cap}StoreBazaar")
-    GRADLE_TASKS+=(":TMessagesProj_AppBazaar:assemble${cap}DevBazaar")
+    if [ "$WITH_DEV" = 1 ]; then
+        GRADLE_TASKS+=(":TMessagesProj_AppBazaar:assemble${cap}DevBazaar")
+    fi
 done
 
 if [ "$SKIP_BUILD" = 1 ]; then
@@ -181,12 +217,14 @@ if [ "$SKIP_BUILD" = 1 ]; then
     for flavor in "${FLAVORS[@]}"; do
         [ -f "$APK_DIR/${flavor}Store/bazaar/app.apk" ] \
             || fail "No APK at $APK_DIR/${flavor}Store/bazaar/app.apk — run without --skip-build first"
-        [ -f "$APK_DIR/${flavor}Dev/bazaar/app.apk" ] \
-            || fail "No APK at $APK_DIR/${flavor}Dev/bazaar/app.apk — run without --skip-build first"
+        if [ "$WITH_DEV" = 1 ]; then
+            [ -f "$APK_DIR/${flavor}Dev/bazaar/app.apk" ] \
+                || fail "No APK at $APK_DIR/${flavor}Dev/bazaar/app.apk — run without --skip-build first"
+        fi
     done
 else
     step "Building ${GRADLE_TASKS[*]}"
-    ./gradlew "${GRADLE_TASKS[@]}" "${GRADLE_FLAGS[@]}"
+    ./gradlew "${GRADLE_TASKS[@]}" "${GRADLE_EXTRA[@]}" "${GRADLE_FLAGS[@]}"
 fi
 
 # --- Sign + verify each selected flavor (always re-sign; Gradle's signature is not trusted) ---
@@ -211,11 +249,21 @@ sign_and_copy() { # <variant-dir> <output file> <label>
         'Verifies$|Verified using v[123] scheme|certificate DN|key size' \
         || fail "Verification failed: $src"
 
+    if [ -n "$BRAND" ]; then
+        local got_id
+        got_id="$("$APKANALYZER" manifest application-id "$src" 2>/dev/null | tr -d '[:space:]')"
+        [ "$got_id" = "$BRAND_APPID" ] \
+            || fail "$src applicationId is '$got_id', expected '$BRAND_APPID' (brand $BRAND)"
+        echo "    brand=$BRAND appId=$got_id"
+    fi
+
     cp "$src" "$out"
     echo "DONE  $(du -h "$out" | cut -f1)  ->  $out"
 }
 
 for flavor in "${FLAVORS[@]}"; do
     sign_and_copy "${flavor}Store" "${OUT_NAME[$flavor]}"     "Bazaar $flavor"
-    sign_and_copy "${flavor}Dev"   "${OUT_NAME_DEV[$flavor]}" "Bazaar $flavor DEV"
+    if [ "$WITH_DEV" = 1 ]; then
+        sign_and_copy "${flavor}Dev" "${OUT_NAME_DEV[$flavor]}" "Bazaar $flavor DEV"
+    fi
 done

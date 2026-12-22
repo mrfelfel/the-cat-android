@@ -32,6 +32,21 @@ import java.io.File;
 public class ApplicationLoaderImpl extends ApplicationLoader {
 
     @Override
+    public TLRPC.Update parseTLUpdate(int constructor) {
+        if (constructor == org.telegram.tgnet.tl.TL_cat.TL_marketUpdate.constructor) {
+            return new org.telegram.tgnet.tl.TL_cat.TL_marketUpdate();
+        }
+        return super.parseTLUpdate(constructor);
+    }
+
+    @Override
+    public void processUpdate(int currentAccount, TLRPC.Update update) {
+        if (update instanceof org.telegram.tgnet.tl.TL_cat.TL_marketUpdate) {
+            org.telegram.thecat.CatApi.dispatchMarketUpdate((org.telegram.tgnet.tl.TL_cat.TL_marketUpdate) update);
+        }
+    }
+
+    @Override
     protected String onGetApplicationId() {
         return BuildConfig.APPLICATION_ID;
     }

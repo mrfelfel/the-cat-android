@@ -32,13 +32,19 @@ brands/vibe/
 | `name_fa` | launcher label in Persian |
 | `application_id` | the brand's `applicationId` (its own install identity) |
 | `color` | flat background for the adaptive-icon mask (`#RRGGBB`) |
+| `show_cat_tab` | whether the Cat tab exists in the main tab bar (default `true`) |
+| `bazaar_rsa_public_key` | the Bazaar listing's RSA public key for the Poolakey signature check; omit to keep TheCat's key |
 
 ## Build
 
 ```bash
 python3 scripts/brand-assets.py brands/vibe        # regenerate icons + names
-scripts/release-apk.sh --arm --brand=vibe          # signed APK -> dist/Vibe-<ver>-ARM-ZeroHub.apk
+scripts/release-apk.sh --arm --brand=vibe          # direct -> dist/Vibe-<ver>-ARM-ZeroHub.apk
+scripts/release-apk-bazaar.sh --arm --brand=vibe   # Bazaar/Poolakey -> dist/Vibe-<ver>-Bazaar-ARM-ZeroHub.apk
 ```
+
+Both app modules fold the pack in; the Bazaar script accepts `--brand` too and
+builds only the store variant (there is no branded dev-server APK).
 
 `scripts/brand-assets.py` needs Pillow and nothing else. It writes every resource
 the manifest already names (`ic_launcher*`, the adaptive-icon XMLs, the monochrome
@@ -49,6 +55,10 @@ resources the library already defines — it never introduces new ones.
 
 - launcher label (`AppName`) in every locale,
 - launcher icon (legacy, round, adaptive, monochrome, themed),
+- the status-bar notification icon (`notification.png`, all densities): the white
+  mark alone, with the disc/background stripped so Android can tint it,
+- the main tab bar: `"show_cat_tab": false` drops the Cat tab and its whole
+  pager page, so the remaining tabs close the gap,
 - the wordmark drawn at the top of the chat list, if the pack ships a
   `brand_logo` vector; brands without one show the brand name as plain text,
 - the intro / server-list logo (`server_brand`),
@@ -65,11 +75,25 @@ resources the library already defines — it never introduces new ones.
   *prefix* used in server-info lookups (`Brand.stableAppName()`), and the
   `org.telegram.messenger.*Icon` component names. These are on the wire or already
   stored on devices; renaming them per brand would break existing installs.
-- **Push.** A brand's `applicationId` is not in `google-services.json`, so the
-  build skips the Firebase plugin exactly as the `dev` flavor does, and the app
-  runs without push until that `applicationId` is added to the Firebase project
-  and `google-services.json` re-exported. This is the one piece a new brand needs
-  before it can receive push.
+- **Push.** The build checks the brand's `applicationId` against the module's
+  `google-services.json`. If the package is missing it skips the Firebase plugin
+  (the variant would otherwise fail) and the app runs without push. Registering
+  the package in the Firebase project and re-exporting the JSON turns push on
+  with no code change — see below.
+
+## Push for a new brand
+
+1. Firebase console → project **roohland** → **Add app** → Android.
+2. Package name: the pack's `application_id` exactly (`com.messenger.vibe` for
+   `brands/vibe/brand.json`). Nickname is free text.
+3. SHA-1 is **not** needed for FCM (only for Google Sign-In/App Check). Skip it.
+4. Download the new `google-services.json` (it still contains every existing
+   client) and replace the copy in the module that builds the brand:
+   `TMessagesProj_AppStandalone/google-services.json`.
+5. Rebuild. If the build log does not print
+   `brand '<id>': <package> is not in google-services.json`, the plugin ran and
+   FCM tokens will be minted. The server side needs nothing new: it already
+   sends through the same project.
 
 ## The ~400 strings still say "The Cat"
 
@@ -87,3 +111,9 @@ res, which `brand-assets.py` can be extended to emit if a brand asks for it.
 `Brand.name()` reads `AppName` at runtime (never a compile-time constant, which
 the library's own R8 pass would fold to the default — the same trap documented in
 `proguard-rules.pro` for the billing bridge and `isDevServerBuild()`).
+
+Brand **detection** does not use `AppName`: `Brand.isBranded()` reads the
+generated `brand_custom` bool (default `false` in the library,
+`brand-assets.py` writes `true` into a pack's res). `AppName` is localized
+("کت", "The Cat"), so comparing it to the default English name marked every
+localized build as branded and hid the Tomo wallet for all non-English users.
