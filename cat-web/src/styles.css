@@ -1,0 +1,360 @@
+/* Bundled: the page must never wait on a font CDN while offline.
+   Subsetted woff2 (Persian + Latin): a third of the TTF bytes, so the WebView
+   decodes far less on startup. */
+@font-face{font-family:Vazirmatn;font-weight:400;font-display:swap;src:url(./fonts/vazir_regular.woff2) format('woff2')}
+@font-face{font-family:Vazirmatn;font-weight:500;font-display:swap;src:url(./fonts/vazir_medium.woff2) format('woff2')}
+@font-face{font-family:Vazirmatn;font-weight:600 700;font-display:swap;src:url(./fonts/vazir_bold.woff2) format('woff2')}
+/* Dark stays fully dark and neutral; the one accent is violet, never red.
+   Light follows the client's own light surface instead of a tinted white. */
+:root{
+  /* Browser fallbacks; the app's palette (--tg-*) wins when present. */
+  --fb-bg:#17212b;--fb-text:#fff;--fb-sub:#7f91a4;--fb-hint:#5d7287;
+  --fb-sep:rgba(255,255,255,.08);--fb-dialog:#17212b;--fb-bar:#17212b;--fb-accent:#8774e1;
+  --fg:#fff;--mu:rgba(255,255,255,.58);--fa2:rgba(255,255,255,.36);
+  --f1:rgba(255,255,255,.055);--f2:rgba(255,255,255,.1);--f3:rgba(255,255,255,.17);
+  --sep:rgba(255,255,255,.11);--gl:rgba(255,255,255,.075);
+  --hs:inset 1px 1px 1px -.5px rgba(255,255,255,.5);
+  --hl:var(--hs),inset -1px -1px 1px -.5px rgba(255,255,255,.16),0 0 0 .5px rgba(255,255,255,.08);
+  --dr:rgba(0,0,0,.55);--ac:#9d5cff;--ac2:#c4a1ff;
+  --sheet:rgba(17,13,26,.86);--me:rgba(32,22,48,.66);--scrim:rgba(7,6,12,.85);
+  --ov:rgba(3,2,6,.62);--bg:#07060c;--thumb:rgba(255,255,255,.17);
+  --e:cubic-bezier(.32,.72,0,1);
+  /* The app bridges its window insets in here; env() is zero in Android WebView. */
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
+}
+[data-t=light]{
+  --fb-bg:#ffffff;--fb-text:#000000;--fb-sub:#707579;--fb-hint:#a2acb4;
+  --fb-sep:rgba(0,0,0,.08);--fb-dialog:#ffffff;--fb-bar:#ffffff;--fb-accent:#8774e1;
+  --fg:#141021;--mu:rgba(20,16,33,.56);--fa2:rgba(20,16,33,.34);
+  --f1:rgba(20,16,33,.045);--f2:rgba(20,16,33,.075);--f3:rgba(20,16,33,.12);
+  --sep:rgba(20,16,33,.09);--gl:rgba(255,255,255,.72);
+  --hs:inset 1px 1px 1px -.5px rgba(255,255,255,.95);
+  --hl:var(--hs),inset -1px -1px 1px -.5px rgba(124,58,237,.14),0 0 0 .5px rgba(20,16,33,.06);
+  --dr:rgba(90,70,150,.16);--ac:#7c3aed;--ac2:#6d28d9;
+  --sheet:rgba(252,251,255,.94);--me:rgba(255,255,255,.8);--scrim:rgba(244,242,250,.86);
+  --ov:rgba(30,20,60,.38);--bg:#f4f2fa;--thumb:#fff;
+}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg)}
+/* At least a full screen tall: a short page must still paint the whole view,
+   not leave the client's own background showing under its content. */
+/* The scroll floor. The last row of a long screen ended flush against the
+   bottom edge, where the app's floating bar (drawn outside the WebView) covers
+   it, so it read as "still broken, everything is glued to the bottom". 96px was
+   less than the bar's own strip, so the gutter it was meant to provide never
+   existed. --fgut is now bar strip + real scroll room: the last screen (games
+   ends on its own cards) needs a couple hundred px of empty space below it so
+   the scroll has somewhere to go, not just the strip's own height. The floating
+   bar's own bottom offset is added on top (fixed 14px, matching `.me` below,
+   independent of the inset). */
+/* overflow-x:hidden was forcing overflow-y from visible to auto, which turned
+   body into its own (short) scroll container: document.scrollHeight then
+   stopped counting the gutter after the last card, and everything on the first
+   screen read as glued to the bottom with no room to scroll. Clip in x only,
+   keep the page scroll on the root scroller. */
+body{font-family:-apple-system,'SF Pro Text',Inter,'Vazirmatn',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--fg);--scroll-tail:220px;background:var(--bg);max-width:520px;margin:0 auto;padding:0 16px var(--sab);overflow-x:clip;overflow-y:visible;-webkit-font-smoothing:antialiased;transition:background .4s,color .4s;min-height:100vh;min-height:100dvh}
+button,input{font:inherit;color:inherit;border:0;outline:0;background:none}button{cursor:pointer}
+#bg{position:fixed;inset:0;z-index:-1;pointer-events:none}#sh{width:100%;height:100%;display:block}
+#cf{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:30}
+.glass{background:var(--gl);border-radius:16px;-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);box-shadow:var(--hl),0 8px 30px var(--dr)}
+header{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:0 -16px;padding:calc(10px + var(--sat)) 16px 14px}
+header::before{content:"";position:absolute;inset:0 0 -16px;z-index:-1;background:linear-gradient(var(--scrim),transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);-webkit-mask:linear-gradient(#000 55%,transparent);mask:linear-gradient(#000 55%,transparent);pointer-events:none}
+.hs{display:flex;gap:8px;align-items:center}.hs.e{justify-content:flex-end}
+h1{font-size:17px;font-weight:600;text-align:center}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;transition:transform .25s var(--e)}.ib:active{transform:scale(.9)}
+.pill{display:flex;gap:6px;align-items:center;border-radius:99px;height:44px;padding:0 16px;font-weight:600;font-size:14px}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:3px;border-radius:99px;margin-bottom:14px}
+.seg i{position:absolute;inset-block:3px;inset-inline-start:3px;width:calc((100% - 6px)/var(--n));border-radius:99px;background:var(--thumb);box-shadow:var(--hs),0 2px 10px var(--dr);transform:translateX(calc(var(--i)*-100%));transition:transform .45s var(--e)}
+.seg b{position:relative;text-align:center;padding:9px 0;font-size:14px;font-weight:500;cursor:pointer;color:var(--mu);transition:color .25s}.seg b.on{color:var(--fg);font-weight:600}
+.grp{border-radius:22px;overflow:hidden;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:22px;margin-bottom:8px;cursor:pointer;transition:background .2s,transform .25s var(--e)}
+/* Entrance runs once per view, not on every re-render. */
+.wallet .wl{animation:up .4s both var(--e)}
+.wallet .row{animation:up .5s both var(--e);animation-delay:var(--d,0s)}
+#lst.fresh .row{animation:up .5s both var(--e);animation-delay:var(--d,0s)}
+.grp .row{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;margin:0;position:relative}
+.grp .row+.row::before{content:"";position:absolute;top:0;inset-inline:74px 0;height:.5px;background:var(--sep)}
+.row:active{background:var(--f2)}
+@keyframes up{from{opacity:0;transform:translateY(12px)}}
+.pl{width:44px;height:44px;flex:none;border-radius:13px;display:grid;place-items:center;font-weight:600;background:var(--f2);box-shadow:var(--hs);color:color-mix(in srgb,var(--c,var(--fg)) 62%,var(--fg))}
+.av{border-radius:50%;display:grid;place-items:center;font-weight:600;background:var(--f2);box-shadow:var(--hs);flex:none}
+.tx{flex:1;min-width:0}.tt{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sb{font-size:13px;color:var(--mu);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bd{font-size:10.5px;font-weight:600;background:var(--f3);border-radius:99px;padding:2px 8px;margin-inline-start:8px;vertical-align:middle}.bd.o{background:var(--f1);color:var(--mu)}
+.vl{font-weight:600;font-size:15px;text-align:end}.vl small{display:block;margin-top:6px}
+.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:99px;padding:7px 18px;font-weight:600;font-size:14px;background:var(--f2);box-shadow:var(--hs);transition:transform .25s var(--e),opacity .2s}
+.b.g{background:var(--f1);color:var(--mu);box-shadow:none}.b.p{background:var(--ac);color:#fff;box-shadow:var(--hs),0 8px 22px -8px var(--ac)}.b:disabled{opacity:.3}.b:active{transform:scale(.95)}
+.sec{font-size:13px;color:var(--mu);font-weight:500;margin:22px 16px 8px}
+.stats{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px;margin-bottom:14px}.sx{border-radius:20px;padding:16px 6px;text-align:center}.sx b{display:block;font-size:22px;font-weight:600}.sx span{font-size:12px;color:var(--mu)}
+.sc{border-radius:26px;padding:22px 22px 20px;margin:2px 0 12px}.big{font-size:46px;font-weight:600;letter-spacing:-.02em;margin:6px 0 2px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}.tile{border-radius:24px;padding:16px;height:140px;display:flex;flex-direction:column;justify-content:space-between;color:var(--fg);text-decoration:none;transition:transform .25s var(--e)}.tile:active{transform:scale(.96)}.tile b{font-size:16px;font-weight:600}.tile span{font-size:12.5px;color:var(--mu);display:block;margin-top:2px}
+#lst.fresh .tile{animation:up .5s both var(--e);animation-delay:var(--d,0s)}
+.tc{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--f2);box-shadow:var(--hs);color:var(--ac2)}
+.pod{display:flex;align-items:flex-end;gap:8px;height:262px;margin:4px 0 6px}.pc{flex:1;display:flex;flex-direction:column;align-items:center}
+.pc .pd{width:100%;border-radius:20px 20px 6px 6px;text-align:center;padding-top:12px;position:relative;overflow:hidden}
+.pd b{display:block;font-size:14px;font-weight:600}.pd span{font-size:12.5px;color:var(--mu)}.pd em{position:absolute;inset-inline:0;bottom:-2px;font-size:46px;font-style:normal;font-weight:600;opacity:.1}
+.cr{margin-bottom:-2px;color:var(--ac2)}
+.me{position:fixed;inset-inline:16px;bottom:calc(14px + var(--sab));max-width:488px;margin:0 auto;z-index:5;cursor:default;background:var(--me)}
+.hero{margin-top:6px}.hc{border-radius:28px;padding:24px 16px 18px;text-align:center}.lb{font-size:13px;color:var(--mu)}
+.code{display:flex;justify-content:center;gap:6px;margin:16px 0 12px;direction:ltr}
+.tl{width:36px;height:50px;border-radius:12px;display:grid;place-items:center;font:500 22px 'SF Mono',Consolas,monospace;background:var(--f2);box-shadow:var(--hs);animation:ri .6s both var(--e)}.tl.g{color:var(--ac2)}
+@keyframes ri{from{transform:translateY(24px) scale(.7);opacity:0}}.fl .tl{animation:fl .5s}@keyframes fl{40%{transform:scale(1.12);background:var(--ac);color:#fff}}
+.lk{direction:ltr;font-size:12px;color:var(--mu);background:var(--f1);border-radius:12px;padding:10px}.ac{display:flex;gap:10px;margin-top:16px}.ac .b{flex:1;padding:13px;font-size:15px}
+.mil{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}.mc{border-radius:20px;padding:14px 4px;text-align:center;font-size:12px;color:var(--mu)}.mc b{display:block;color:var(--fg);font-size:14px;font-weight:600;margin:8px 0 2px}.mc .b{margin-top:10px;padding:5px 0;width:88%;font-size:12px}
+.trk{height:4px;border-radius:2px;background:var(--f2);margin-bottom:12px;overflow:hidden}.trk i{display:block;height:100%;border-radius:2px;background:var(--ac);transition:width .8s var(--e)}
+.in{width:100%;background:var(--f2);border-radius:14px;padding:13px;direction:ltr;box-shadow:inset 0 0 0 .5px var(--sep)}.in:focus{box-shadow:inset 0 0 0 1.5px var(--ac)}.in::placeholder{color:var(--mu)}.in:disabled{opacity:.5}
+/* A destination picker is one control, not a hundred stacked buttons. The
+   native <select> opens the platform's own scrollable picker, which is what a
+   long channel list needs. */
+.selwrap{position:relative}
+.selwrap select{appearance:none;-webkit-appearance:none;padding-inline-end:40px;direction:rtl;text-align:start;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.selwrap select option{background:var(--tg-dialog,var(--fb-dialog));color:var(--tg-text,var(--fb-text))}
+.selwrap::after{content:"";position:absolute;inset-inline-end:16px;top:50%;width:8px;height:8px;margin-top:-6px;border-inline-end:1.6px solid var(--mu);border-block-end:1.6px solid var(--mu);transform:rotate(45deg);pointer-events:none}
+.fr{display:flex;gap:8px;margin-bottom:8px}.fr .in{flex:1;text-align:center}.cp{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}.cp b{flex:none;border-radius:99px;padding:8px 16px;font-size:14px;color:var(--mu);background:var(--f1);cursor:pointer;transition:.25s}.cp b.on{color:var(--tg-accent-text,#fff);background:var(--ac);font-weight:600}
+.car{display:flex;gap:10px;overflow-x:auto;margin:0 -16px;padding:2px 16px 10px;scrollbar-width:none;scroll-snap-type:x proximity}.car::-webkit-scrollbar{display:none}
+.sg{flex:none;width:158px;border-radius:22px;padding:14px;cursor:pointer;scroll-snap-align:start;transition:transform .25s var(--e)}.sg:active{transform:scale(.97)}.sg .tt{margin:10px 0 2px}.sg .b{margin-top:10px;width:100%}
+/* ── super-app home ──────────────────────────────────────────────────── */
+.wl{display:flex;align-items:center;gap:14px;border-radius:24px;padding:16px;margin:2px 0 12px}
+.wl .wa{width:56px;height:56px;border-radius:50%;object-fit:cover;flex:none;box-shadow:var(--hs)}
+.wl .tx{flex:1;min-width:0}
+.wlv{display:flex;gap:14px;flex:none}
+.wlx{text-align:center}.wlx b{display:block;font-size:16px;font-weight:600;white-space:nowrap}.wlx span{font-size:10.5px;color:var(--mu);white-space:nowrap}
+.qg{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.qi{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 4px 12px;border-radius:20px;color:var(--fg);text-decoration:none;font-size:11.5px;font-weight:600;cursor:pointer;transition:transform .25s var(--e)}
+.qi:active{transform:scale(.93)}
+#lst.fresh .qi{animation:up .5s both var(--e);animation-delay:var(--d,0s)}
+.pr{width:172px;padding:10px 10px 14px}
+.pr .th{height:104px;border-radius:15px;display:grid;place-items:center;font-size:42px;position:relative;overflow:hidden;background:var(--f1)}
+.pr .th em{position:absolute;top:8px;inset-inline-start:8px;font-style:normal;font-size:10.5px;font-weight:600;background:var(--ac);color:#fff;border-radius:99px;padding:2px 8px}
+.pr .tt{margin:10px 2px 2px;font-size:12.5px;line-height:1.6;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pr .pp{display:flex;align-items:baseline;gap:6px;margin:8px 2px 0}
+.pr .pp b{font-size:13.5px;font-weight:600}
+.pr .pp s{font-size:11px;color:var(--fa2)}
+.pr .pp i{font-style:normal;font-size:10.5px;color:var(--mu)}
+
+/* ── sheet ────────────────────────────────────────────────────────────── */
+/* position:fixed anchors to the nearest transformed ancestor, not the viewport.
+   #app ran screenIn with a forwards fill and kept `transform: matrix(...)`
+   forever, so this overlay sized itself to the whole scrolled screen and pushed
+   the dialog out of view. The fill-mode fix above removes that, and `contain`
+   here keeps the guarantee independent of any future animation or will-change
+   on a parent: a fixed box's containing block must never be a scrolled one. */
+#ov{position:fixed;inset:0;background:var(--ov);display:none;align-items:flex-end;z-index:20;contain:layout}#ov.s{display:flex}
+#sheet{position:relative;width:100%;max-width:520px;margin:0 auto calc(8px + var(--sab));border-radius:28px;
+  /* --sab already carries the safe-area inset; adding
+     env(safe-area-inset-bottom) here counted it twice and left ~34px of dead
+     space under every sheet's last button on a phone with a home-bar inset. */
+  padding:50px 18px 22px;
+  max-height:calc(100dvh - var(--sat) - var(--sab) - 36px);overflow-y:auto;overscroll-behavior:contain;
+  background:var(--sheet);
+  box-shadow:0 -20px 60px rgba(0,0,0,.5);animation:sh .42s var(--e)}
+/* Backdrop blur follows the device tier (see perf.ts): full hardware gets the
+   real glass, mid gets a cheaper radius, lite skips the extra layer entirely.
+   #ov is always cheap because it sits under a sheet that covers it. */
+#ov{-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+html[data-perf=full] #sheet,html[data-perf=full] .sheet{-webkit-backdrop-filter:blur(40px) saturate(170%);backdrop-filter:blur(40px) saturate(170%)}
+html[data-perf=mid] #sheet,html[data-perf=mid] .sheet{-webkit-backdrop-filter:blur(18px) saturate(150%);backdrop-filter:blur(18px) saturate(150%)}
+html[data-perf=mid] .glass{-webkit-backdrop-filter:blur(10px) saturate(140%);backdrop-filter:blur(10px) saturate(140%)}
+html[data-perf=mid] header::before{-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+html[data-perf=lite] .glass,html[data-perf=lite] header::before,
+html[data-perf=lite] #ov,html[data-perf=lite] #sheet,html[data-perf=lite] .sheet{
+  -webkit-backdrop-filter:none;backdrop-filter:none
+}
+#sheet::before{content:"";position:absolute;top:8px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--f3)}
+@keyframes sh{from{transform:translateY(100%)}}
+#ov.out{animation:ovOut .22s var(--e) forwards}
+#ov.out #sheet{animation:shOut .22s var(--e) forwards}
+@keyframes ovOut{to{opacity:0}}
+@keyframes shOut{to{transform:translateY(100%)}}
+.x{position:absolute;top:14px;inset-inline-start:14px;width:34px;height:34px}
+.shb{animation:sx .42s both var(--e)}.shb:nth-of-type(1){animation-delay:.02s}.shb:nth-of-type(2){animation-delay:.06s}.shb:nth-of-type(3){animation-delay:.1s}.shb:nth-of-type(4){animation-delay:.14s}.shb:nth-of-type(5){animation-delay:.18s}
+@keyframes sx{from{opacity:0;transform:translateY(14px)}}
+.chip{display:inline-block;font-size:11px;font-weight:600;border-radius:99px;padding:3px 10px;background:var(--f3);color:color-mix(in srgb,var(--c,var(--fg)) 72%,var(--fg))}
+.h2{font-size:32px;font-weight:600;letter-spacing:-.01em;direction:ltr;text-align:start;margin:10px 0 10px;overflow-wrap:anywhere;word-break:break-word}
+.pv{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.pv b{font-size:30px;font-weight:600;letter-spacing:-.01em}
+.pv span{font-size:14px;color:var(--mu)}
+.vals{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.val{display:flex;align-items:center;gap:6px;border-radius:14px;padding:8px 12px;background:var(--f1);font-size:13px}
+.val b{font-weight:600;direction:ltr;display:inline-block}
+.val i{font-style:normal;color:var(--mu);font-size:11.5px}
+.dl{font-size:12.5px;color:var(--mu);margin-top:8px;display:flex;align-items:center;gap:5px}
+.dl em{font-style:normal;font-weight:600;color:var(--ac2)}
+.chr{margin:12px -4px 0}.chr canvas{width:100%;height:132px;display:block;direction:ltr}
+.rg{display:flex;justify-content:space-between;font-size:11.5px;color:var(--fa2);margin:0 2px 2px;direction:ltr}
+.card{background:var(--f1);border-radius:20px;padding:4px 14px;margin-top:12px}
+.fact{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;font-size:14px}
+.fact+.fact{border-top:.5px solid var(--sep)}
+.fact>span{color:var(--mu);font-size:13px;flex:none}
+.fact b{font-weight:600;text-align:end;min-width:0;overflow-wrap:anywhere}
+.who{display:flex;align-items:center;gap:8px;font-weight:600}
+.sect{display:flex;align-items:center;justify-content:space-between;margin:18px 2px 8px;font-size:13px;color:var(--mu);font-weight:500}
+.of{display:flex;align-items:center;gap:10px;padding:9px 0}
+.of+.of{border-top:.5px solid var(--sep)}
+.of .nm{flex:1;min-width:0;font-weight:600;font-size:14px}
+.of .wh{font-size:11.5px;color:var(--fa2);font-weight:400;margin-top:1px}
+.of .am{font-weight:600;font-size:14px;direction:ltr}
+.of.me .am{color:var(--ac2)}
+.of.me .nm::after{content:"★";display:inline-block;margin-inline-start:6px;color:var(--ac2);font-size:11px;vertical-align:1px}
+.empty{text-align:center;color:var(--fa2);font-size:13px;padding:18px 14px;border-radius:16px;background:var(--f1);margin:10px 0}
+/* The last row of a sheet is the thing a thumb reaches for; on a sheet that
+   scrolls to its full max-height it can end flush against the bottom edge. A
+   little bottom padding on the action block keeps it clear of the gesture bar
+   without changing the visual rhythm of the rows above it. */
+.acts{display:flex;flex-direction:column;gap:8px;margin-top:16px;padding-bottom:2px}
+.acts.half{flex-direction:row}
+.acts.half .b{flex:1}
+.acts .b{padding:15px;font-size:15.5px;border-radius:18px}
+.acts .half{display:flex;gap:8px}.acts .half .b{flex:1}
+.note{font-size:11.5px;color:var(--fa2);text-align:center;margin-top:8px}
+.bidrow{display:flex;gap:8px;margin-top:10px}.bidrow .in{flex:1;text-align:center;font-weight:600;font-size:15px}
+/* The floating tab bar sits at the same bottom offset on home (--me, z-index 5),
+   so a toast there was drawn underneath it and only its top edge showed. Home
+   lifts the toast above the bar; inner screens keep the low position. */
+#toast{position:fixed;bottom:calc(30px + var(--sab));left:50%;transform:translate(-50%,20px);display:flex;align-items:center;gap:8px;padding:12px 20px;border-radius:99px;font-size:14px;font-weight:500;z-index:40;opacity:0;transition:.35s var(--e);pointer-events:none;background:var(--sheet)}#toast.s{opacity:1;transform:translate(-50%,0)}
+#toast.above{--toast-lift:calc(var(--sab) + 92px);bottom:var(--toast-lift)}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* React shell */
+/* The scroll floor lives on the screen container, not on body: body carries the
+   safe-area inset and the bar strip, but #root/#app size themselves to content,
+   so a body padding after the last card is invisible to scrollHeight. This is
+   what "everything is glued to the bottom" was. */
+/* A short screen (games, market with few listings) sized below the viewport
+   still needs the tail to exist for the scroll to have anywhere to go: the
+   min-height guarantees the gutter survives to the document's scrollHeight,
+   which body's own min-height was swallowing. */
+/* fill-mode is `backwards`, not `both`: a forwards fill leaves the last frame's
+   transform (translateY -> matrix) on #app forever, and any transformed box is
+   the containing block for position:fixed descendants. Every sheet/overlay is
+   rendered inside #app, so with `both` they anchored to the whole scrolled
+   screen instead of the viewport — the dimming overlay appeared and the dialog
+   itself sat thousands of px below the visible area ("overlay comes, no
+   dialog"). Backwards keeps the entry frame before the animation starts and
+   drops the transform once it ends. */
+#app{animation:screenIn .26s var(--e) backwards;padding-bottom:calc(var(--scroll-tail) + var(--sab));min-height:calc(100dvh + var(--scroll-tail))}
+@keyframes screenIn{from{opacity:0;transform:translateY(10px)}}
+
+#bg{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(1200px 700px at 15% -10%, #241444 0%, #0d0a18 45%, #07060c 75%)}
+[data-t=light] #bg{background:radial-gradient(1200px 700px at 15% -10%, #e9e2ff 0%, #f6f4fb 55%, #f4f2fa 80%)}
+#root{min-height:100vh}
+.load{padding:40px 0;text-align:center;color:var(--mu)}
+
+/* RTL: back and chevron arrows point the other way */
+[dir=rtl] .i-back,[dir=rtl] .i-chev{transform:scaleX(-1)}
+
+/* ── Telegram-native surface ─────────────────────────────────────────── */
+/* The app pushes its own theme palette as --tg-* variables; these are the
+   browser fallbacks when the page runs outside the client. */
+:root{
+  --bg:var(--tg-bg,var(--fb-bg));
+  --fg:var(--tg-text,var(--fb-text));
+  --mu:var(--tg-subtext,var(--fb-sub));
+  --fa2:var(--tg-hint,var(--fb-hint));
+  --f1:color-mix(in srgb,var(--tg-text,var(--fb-text)) 4%,transparent);
+  --f2:color-mix(in srgb,var(--tg-text,var(--fb-text)) 8%,transparent);
+  --f3:color-mix(in srgb,var(--tg-text,var(--fb-text)) 12%,transparent);
+  --sep:var(--tg-separator,var(--fb-sep));
+  --gl:color-mix(in srgb,var(--tg-text,var(--fb-text)) 3%,transparent);
+  --sheet:var(--tg-dialog,var(--fb-dialog));
+  --me:var(--tg-dialog,var(--fb-dialog));
+  --scrim:color-mix(in srgb,var(--tg-bar,var(--fb-bar)) 88%,transparent);
+  --ac:var(--tg-accent,var(--fb-accent));
+  --ac2:color-mix(in srgb,var(--tg-accent,var(--fb-accent)) 78%,var(--tg-text,var(--fb-text)));
+  --dr:rgba(0,0,0,.35);
+}
+[data-t=light]{--dr:rgba(0,0,0,.1)}
+#bg{background:none!important}
+body{background:var(--bg)}
+.glass{box-shadow:none!important;background:var(--gl)}
+.row{border-radius:14px}
+.sg{border-radius:16px}
+.qi{border-radius:14px}
+.wl,.sc,.card{border-radius:16px}
+/* Accent buttons keep readable text whatever the client accent is. */
+.b.p{color:var(--tg-accent-text,#fff)}
+
+/* ── fields, skeletons, banners ─────────────────────────────────────── */
+.field{margin-bottom:12px}
+.field>label{display:block;font-size:12px;font-weight:500;color:var(--mu);margin:0 4px 6px}
+.field>.hint{font-size:11px;color:var(--fa2);margin:5px 4px 0;line-height:1.7}
+.shimmer{background:linear-gradient(90deg,var(--f1) 25%,var(--f2) 37%,var(--f1) 63%);background-size:400% 100%;animation:shim 1.4s ease infinite;border-radius:14px}
+@keyframes shim{0%{background-position:100% 0}100%{background-position:0 0}}
+.banner{position:relative;display:block;overflow:hidden;border-radius:16px;margin-bottom:10px;aspect-ratio:16/7;background:var(--f2);text-decoration:none}
+.banner img{width:100%;height:100%;object-fit:cover;display:block}
+.banner .ov{position:absolute;inset:auto 0 0 0;padding:14px 16px;background:linear-gradient(transparent,rgba(0,0,0,.72))}
+.banner .tt{color:#fff;font-size:16px;font-weight:600}
+.banner .sb{color:rgba(255,255,255,.8);font-size:12px;margin-top:2px}
+.banner .bd{position:absolute;top:10px;inset-inline-start:10px}
+
+/* Navigation: larger, Telegram-like icon discs */
+.qg{gap:10px}
+.qg .qi{padding:16px 4px 14px;font-size:12.5px;font-weight:600}
+.qg .tc{width:54px;height:54px;border-radius:18px}
+.qg .tc svg{width:28px;height:28px}
+svg.i{stroke-width:1.8}
+
+/* Class alias for React panels that are not the overlay id. */
+.sheet{position:relative;width:100%;max-width:520px;margin:0 auto;border-radius:28px 28px 0 0;
+  padding:50px 18px calc(18px + var(--san,var(--sab)));
+  max-height:calc(100dvh - var(--sat) - 28px);overflow-y:auto;overscroll-behavior:contain;
+  background:var(--sheet);box-shadow:0 -20px 60px rgba(0,0,0,.5);animation:sh .42s var(--e)}
+.sheet::before{content:"";position:absolute;top:8px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--f3)}
+
+/* Narrow phones: keep two stats readable next to the avatar. */
+@media (max-width:380px){
+  .wl{gap:10px;padding:14px}
+  .wlv{gap:10px}
+  .wlx b{font-size:14.5px}
+  .qg{gap:8px}
+  .qg .tc{width:50px;height:50px;border-radius:16px}
+  .qg .qi{font-size:11.5px}
+  .h2{font-size:27px}
+}
+
+/* Native sheet dismissal must also stop page scrolling underneath. */
+#ov{overscroll-behavior:contain}
+
+/* ── status bits: unread badge, offline strip, empty actions ─────────── */
+.bell{position:relative}
+.bdot{position:absolute;top:2px;inset-inline-end:2px;min-width:17px;height:17px;padding:0 4px;border-radius:99px;
+  display:grid;place-items:center;font-size:10px;font-weight:700;background:var(--ac);color:var(--tg-accent-text,#fff);line-height:1}
+.offline{position:sticky;top:0;z-index:9;margin:0 -16px 10px;padding:8px 16px;text-align:center;
+  font-size:12px;font-weight:500;background:color-mix(in srgb,var(--ac) 20%,var(--bg));color:var(--fg)}
+.detail{display:flex;justify-content:space-between;gap:12px;padding:11px 0;font-size:14px}
+/* The separator between detail rows. (Was `.detail+.detail`, an invalid
+   selector the browser dropped, so it never rendered.) */
+.detail:not(:first-child){border-top:.5px solid var(--sep)}
+.detail>span{color:var(--mu);font-size:13px;flex:none}
+.detail>b{font-weight:600;text-align:end;overflow-wrap:anywhere;direction:ltr}
+.copyrow{display:flex;align-items:center;gap:8px;min-width:0}
+.copyrow code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;direction:ltr;text-align:start;color:var(--mu)}
+.sheet-title{direction:rtl;text-align:start;font-size:22px;margin-top:4px}
+
+/* ── device tiers ───────────────────────────────────────────────────────
+   perf.ts sets html[data-perf] from the WebView's real numbers. The same DOM
+   renders at three animation levels instead of shipping three builds. */
+html[data-perf=lite] .shimmer{animation:none;background:var(--f2)}
+html[data-perf=lite] #lst.fresh .row,
+html[data-perf=lite] .wallet .row,html[data-perf=lite] .wallet .wl,html[data-perf=lite] #app{animation:none}
+html[data-perf=lite] #lst.fresh .tile,
+html[data-perf=lite] #lst.fresh .qi{animation:none}
+html[data-perf=lite] #sheet,html[data-perf=lite] .sheet{animation:none}
+html[data-perf=lite] .b,html[data-perf=lite] .seg i,html[data-perf=lite] .row,html[data-perf=lite] .sg{transition:none}
+html[data-perf=lite] .b.p{box-shadow:none}
+html[data-perf=mid] .shimmer{animation-duration:2.2s}
+/* Keep animated layers on the compositor so a running Lottie never triggers
+   layout or repaint of the cards behind it. */
+#sheet,.sheet{will-change:transform}
+/* Isolate each row's layout/paint so scrolling never repaints the list. */
+.row,.sg,.card,.banner{contain:layout paint}
+
+/* ── trading: floating bid action ───────────────────────────────────── */
+/* Always visible over the asset page, clear of the gesture bar and of the
+   toast strip above it. It sits above #app's scroll tail so the last bid row
+   never hides under it. */
+.fab{position:fixed;inset-inline-end:max(16px,calc((100vw - 520px)/2 + 16px));bottom:calc(24px + var(--sab));z-index:15;
+  display:inline-flex;align-items:center;justify-content:center;height:54px;padding:0 26px;border-radius:99px;
+  font-size:15.5px;font-weight:600;background:var(--ac);color:var(--tg-accent-text,#fff);
+  box-shadow:0 10px 26px -8px var(--ac);transition:transform .25s var(--e)}
+.fab:active{transform:scale(.95)}

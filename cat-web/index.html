@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-t="dark" data-perf="mid">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#07060c">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CAT</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent}
+  /* Painted before the bundle parses: the tab shows the page shape at once
+     instead of a blank screen on slower WebViews. React replaces it on mount. */
+  .boot{display:flex;flex-direction:column;gap:10px;padding:14px 16px;box-sizing:border-box}
+  .boot i{display:block;border-radius:16px;background:rgba(128,128,128,.14)}
+  .boot i.h{height:54px}
+  .boot i.c{height:76px}
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div id="root"><div class="boot" aria-hidden="true"><i class="h"></i><i class="c"></i><i class="c"></i><i class="c"></i></div></div>
+<script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
