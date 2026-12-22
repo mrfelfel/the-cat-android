@@ -2310,6 +2310,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     AndroidUtilities.runOnUIThread(() -> showKeyboard(phoneField), 300);
                     phoneField.requestFocus();
                     phoneField.setSelection(phoneField.length());
+                    keyboardView.setEditText(phoneField);
+                    keyboardView.setDispatchBackWhenEmpty(true);
                 });
                 presentFragment(fragment);
             });
@@ -3638,9 +3640,20 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                                 phoneField.setSelection(phoneField.length());
                             }
                             showKeyboard(phoneField);
+                            // The custom keyboard is aimed by onFocusChanged, and
+                            // that only runs when the focus actually moves. Coming
+                            // into this page the phone field is already the focused
+                            // one, so nothing fires and its buttons stay bound to
+                            // the previous target -- the field looks focused and
+                            // takes system input, but the on-screen keys do nothing
+                            // until the user taps the code field to force a change.
+                            keyboardView.setEditText(phoneField);
+                            keyboardView.setDispatchBackWhenEmpty(true);
                         } else {
                             codeField.requestFocus();
                             showKeyboard(codeField);
+                            keyboardView.setEditText(codeField);
+                            keyboardView.setDispatchBackWhenEmpty(false);
                         }
                     }
                 }
