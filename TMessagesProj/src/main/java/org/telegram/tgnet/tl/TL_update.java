@@ -3087,7 +3087,12 @@ public static class TL_updateSentWalletTransaction extends TLRPC.Update {
 
         public boolean gasless;
         public String msg_hash;
-        public TL_wallet.walletTransaction transaction;
+        // The fork's WalletTransaction, not upstream's walletTransaction: they
+        // share a wire constructor, and only this one carries the fork's local
+        // state. Keeping both also breaks the build -- the two names differ only
+        // in case, so javac writes one class file over the other and R8 then
+        // fails on the reference that no longer resolves.
+        public TL_wallet.WalletTransaction transaction;
 
         @Override
         public void readParams(InputSerializedData stream, boolean exception) {
@@ -3095,7 +3100,7 @@ public static class TL_updateSentWalletTransaction extends TLRPC.Update {
             gasless = (flags & 1) != 0;
             msg_hash = stream.readString(exception);
             if ((flags & 2) != 0) {
-                transaction = TL_wallet.walletTransaction.TLdeserialize(stream, stream.readInt32(exception), exception);
+                transaction = TL_wallet.WalletTransaction.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
         }
 

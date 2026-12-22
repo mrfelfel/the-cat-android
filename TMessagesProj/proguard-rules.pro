@@ -185,6 +185,16 @@
 -keep class org.telegram.thecat.CatApi { *; }
 -keep class org.telegram.tgnet.tl.TL_cat$TL_marketUpdate { *; }
 
+# The wallet TL types. CatApi reads them by name out of TL_wallet_transactions,
+# but the wallet classes are named without the TL_ prefix, so the library's own
+# R8 pass sees no reference to WalletTransaction from anything it keeps and
+# strips it -- then fails the build on the dangling reference rather than
+# shipping a NoClassDefFoundError. Keep the whole namespace: the nested types
+# are deserialized by constructor id at runtime, which no static reference
+# reveals.
+-keep class org.telegram.tgnet.tl.TL_wallet { *; }
+-keep class org.telegram.tgnet.tl.TL_wallet$* { *; }
+
 # gomobile address-resolver (catnet.aar). The native side binds these by name via
 # JNI (Java_org_thegram_thecat_catnet_mobile_Mobile_new_ etc.), so R8 must not
 # rename or strip them. Mirrors the AAR's consumer rules for the library's own pass.
