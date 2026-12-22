@@ -36,11 +36,14 @@ public:
     void addAddressAndPort(std::string address, uint32_t port, uint32_t flags, std::string secret);
     void nextAddressOrPort(uint32_t flags);
     bool isCustomPort(uint32_t flags);
-    // Non-dev builds rotate through defaultPorts (index 1 == 2398) so a hardcoded
-    // client port does not stall the first connect. The dev flavor must never
-    // probe it: prod listens on that same host:2398, so a dev client whose own
-    // endpoint is down would reach prod, get AUTH_KEY_UNREGISTERED and log
-    // itself out. Set once from ConnectionsManager::applyServerConfig.
+    // Non-dev builds rotate through defaultPorts (index 1 == 30001, the Cat
+    // server's own port) so a failed connect retries the configured endpoint
+    // instead of the legacy 2398 shim. 2398 was the old server port; probing it
+    // now only added a connect to a port the Cat server no longer serves and on
+    // inspected networks looked like traffic to an unrelated service. The dev
+    // flavor must never probe at all: prod answers on 30001 too, so a dev client
+    // whose own endpoint is down would reach prod, get AUTH_KEY_UNREGISTERED and
+    // log itself out. Set once from ConnectionsManager::applyServerConfig.
     void setProbePortsEnabled(bool enabled);
     void storeCurrentAddressAndPortNum();
     void replaceAddresses(std::vector<TcpAddress> &newAddresses, uint32_t flags);
@@ -87,7 +90,7 @@ private:
     TLObject *getCurrentHandshakeRequest(bool media);
     ByteArray *getAuthKey(ConnectionType connectionType, bool perm, int64_t *authKeyId, int32_t allowPendingKey);
 
-    const int32_t *defaultPorts = new int32_t[4] {-1, 2398, -1, -1};
+    const int32_t *defaultPorts = new int32_t[4] {-1, 30001, -1, -1};
     bool probePortsEnabled = true;
 
     int32_t instanceNum;

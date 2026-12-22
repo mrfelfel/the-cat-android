@@ -33,7 +33,7 @@
 // instanceNum; a mismatch causes silent out-of-bounds native writes/reads
 // (crash loop on startup, not a clean exception) once account count
 // exceeds whichever side is smaller.
-#define MAX_ACCOUNT_COUNT 50
+#define MAX_ACCOUNT_COUNT 8
 #define USE_DELEGATE_HOST_RESOLVE
 
 #define USE_IPV4_ONLY 0
