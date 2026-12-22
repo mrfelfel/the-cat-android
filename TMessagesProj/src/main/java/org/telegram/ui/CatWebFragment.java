@@ -741,6 +741,7 @@ public class CatWebFragment extends BaseFragment
                 pushInsets();
                 pushTheme();
                 pushConfig();
+                pushPerfOverrides();
                 pushState();
                 pushAvatar();
                 AndroidUtilities.runOnUIThread(CatWebFragment.this::probePage, 3000);
@@ -1092,6 +1093,40 @@ public class CatWebFragment extends BaseFragment
             return;
         }
         webView.evaluateJavascript("window.CatApplyConfig&&CatApplyConfig(" + cfg + ")", null);
+    }
+
+    /**
+     * Drops the page's frosted-glass surfaces.
+     *
+     * <p>The page picks its own quality tier from core count and total RAM, which
+     * is the wrong question for a WebView: a phone with eight cores and 7 GB can
+     * still only give the renderer a slice of that, and {@code full} puts a
+     * {@code blur(40px)} backdrop under every sheet and {@code blur(20px)} under
+     * every glass surface. Each one is a separate GPU pass over whatever is
+     * behind it, so a list scroll re-blurs the whole page every frame.
+     *
+     * <p>Only the blur goes. Tier {@code lite} would also strip transitions,
+     * entry animations and the primary button's shadow, which reads as broken
+     * rather than fast. Injected as a stylesheet instead of changing the tier so
+     * the page keeps everything else it decided for itself, and so this survives
+     * a page update that the server ships independently of the APK.
+     */
+    private void pushPerfOverrides() {
+        if (webView == null) {
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){"
+                        + "var id='cat-perf-override';"
+                        + "if(document.getElementById(id))return;"
+                        + "var s=document.createElement('style');"
+                        + "s.id=id;"
+                        + "s.textContent='.glass,header:before,#ov,#sheet,.sheet,"
+                        + "#sheet:before,.sheet:before{"
+                        + "-webkit-backdrop-filter:none!important;"
+                        + "backdrop-filter:none!important}';"
+                        + "(document.head||document.documentElement).appendChild(s);"
+                        + "})()", null);
     }
 
     /**
