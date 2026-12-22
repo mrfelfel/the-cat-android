@@ -66,9 +66,15 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     private boolean closeButtonForcedVisible;
     public final EditTextBoldCursor editText;
     private BlurredBackgroundDrawable blurredBackgroundDrawable;
+    private final boolean rtl;
 
     public FragmentSearchField(Context context, Theme.ResourcesProvider resourcesProvider) {
+        this(context, resourcesProvider, LocaleController.isRTL);
+    }
+
+    public FragmentSearchField(Context context, Theme.ResourcesProvider resourcesProvider, boolean rtl) {
         super(context);
+        this.rtl = rtl;
         this.resourcesProvider = resourcesProvider;
 
         editText = new EditTextBoldCursor(context) {
@@ -104,7 +110,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         editText.setPadding(dp(48), 0, dp(48), 0);
         editText.setClipToPadding(true);
         editText.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        editText.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+        editText.setGravity((rtl ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
         editText.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -129,11 +135,11 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         searchIcon = new ImageView(context);
         searchIcon.setScaleType(ImageView.ScaleType.CENTER);
         searchIcon.setImageResource(R.drawable.outline_search_1_24);
-        addView(searchIcon, LayoutHelper.createFrame(24, 24, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), 12, 0, 12, 0));
+        addView(searchIcon, LayoutHelper.createFrame(24, 24, Gravity.CENTER_VERTICAL | (rtl ? Gravity.RIGHT : Gravity.LEFT), 12, 0, 12, 0));
 
         additionalIconsLayout = new LinearLayout(context);
         additionalIconsLayout.setOrientation(LinearLayout.HORIZONTAL);
-        addView(additionalIconsLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), 32, 0, 32, 0));
+        addView(additionalIconsLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_VERTICAL | (rtl ? Gravity.LEFT : Gravity.RIGHT), 32, 0, 32, 0));
 
         closeIcon = new ImageView(context);
         closeIcon.setScaleType(ImageView.ScaleType.CENTER);
@@ -156,7 +162,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
                 editText.getText().clear();
             }
         });
-        addView(closeIcon, LayoutHelper.createFrame(24, 24, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), 12, 0, 12, 0));
+        addView(closeIcon, LayoutHelper.createFrame(24, 24, Gravity.CENTER_VERTICAL | (rtl ? Gravity.LEFT : Gravity.RIGHT), 12, 0, 12, 0));
 
         searchFilterLayout = new LinearLayout(getContext()) {
             @Override
@@ -167,7 +173,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         };
         searchFilterLayout.setOrientation(LinearLayout.HORIZONTAL);
         searchFilterLayout.setVisibility(View.VISIBLE);
-        addView(searchFilterLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 32, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL, 4, 0, 4, 0));
+        addView(searchFilterLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 32, (rtl ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL, 4, 0, 4, 0));
 
         setWillNotDraw(false);
         checkUi_editTextPaddings();
@@ -241,8 +247,8 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         final int pStart = Math.max(filtersWidth, dp(48));
         final int pEnd = dp(48) + additionalIconsLayout.getMeasuredWidth();
 
-        final int pLeft = LocaleController.isRTL ? pEnd : pStart;
-        final int pRight = LocaleController.isRTL ? pStart : pEnd;
+        final int pLeft = rtl ? pEnd : pStart;
+        final int pRight = rtl ? pStart : pEnd;
 
         AndroidUtilities.rectTmp2.set(
             pLeft, 0,
@@ -525,7 +531,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
                     }
                 }
             });
-            searchFilterLayout.addView(searchFilterView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, 0, LocaleController.isRTL ? 6 : 0, 0, LocaleController.isRTL ? 0 : 6, 0));
+            searchFilterLayout.addView(searchFilterView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, 0, rtl ? 6 : 0, 0, rtl ? 0 : 6, 0));
         }
 
 

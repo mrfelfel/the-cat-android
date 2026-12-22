@@ -131,6 +131,19 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
 
     private boolean isHidden;
 
+    // The chat message list stays LTR while the main chat list follows
+    // LocaleController.isRTLChatList. null keeps the global direction.
+    private Boolean rtlOverride;
+
+    public void setRtlOverride(boolean rtl) {
+        rtlOverride = rtl;
+        invalidate();
+    }
+
+    private boolean isRtl() {
+        return rtlOverride != null ? rtlOverride : LocaleController.isRTL;
+    }
+
     private boolean disableHighlightState;
 
     private boolean allowItemsInteractionDuringAnimation = true;
@@ -584,7 +597,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             this.type = type;
             if (type == LETTER_TYPE) {
                 letterPaint.setTextSize(AndroidUtilities.dp(45));
-                isRtl = LocaleController.isRTL;
+                isRtl = RecyclerListView.this.isRtl();
             } else {
                 isRtl = false;
                 letterPaint.setTextSize(AndroidUtilities.dp(13));
@@ -2708,7 +2721,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                     View header = headers.get(a);
                     int saveCount = canvas.save();
                     int top = (Integer) header.getTag();
-                    canvas.translate(LocaleController.isRTL ? getWidth() - header.getWidth() : 0, top);
+                    canvas.translate(isRtl() ? getWidth() - header.getWidth() : 0, top);
                     canvas.clipRect(0, 0, getWidth(), header.getMeasuredHeight());
                     header.draw(canvas);
                     canvas.restoreToCount(saveCount);
@@ -2718,7 +2731,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             if (sectionsAdapter != null && pinnedHeader != null && pinnedHeader.getAlpha() != 0) {
                 int saveCount = canvas.save();
                 int top = (Integer) pinnedHeader.getTag();
-                canvas.translate(LocaleController.isRTL ? getWidth() - pinnedHeader.getWidth() : 0, top);
+                canvas.translate(isRtl() ? getWidth() - pinnedHeader.getWidth() : 0, top);
                 if (pinnedHeaderShadowDrawable != null) {
                     pinnedHeaderShadowDrawable.setBounds(0, pinnedHeader.getMeasuredHeight(), getWidth(), pinnedHeader.getMeasuredHeight() + pinnedHeaderShadowDrawable.getIntrinsicHeight());
                     pinnedHeaderShadowDrawable.setAlpha((int) (255 * pinnedHeaderShadowAlpha));

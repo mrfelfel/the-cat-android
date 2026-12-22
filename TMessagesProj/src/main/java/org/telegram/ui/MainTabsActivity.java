@@ -103,16 +103,28 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private static final int INDEX_CALLS = 4;
     private static final int INDEX_PROFILE = 5;
 
+    // A brand that is not the Cat product drops the Cat tab and its page
+    // entirely, so every position after it shifts down by one.
+    private final boolean showCatTab = org.telegram.thecat.Brand.showCatTab();
+
+    private int callsSettingsPosition() {
+        return showCatTab ? POSITION_CALLS_OR_SETTINGS : POSITION_CALLS_OR_SETTINGS - 1;
+    }
+
+    private int profilePosition() {
+        return showCatTab ? POSITION_PROFILE : POSITION_PROFILE - 1;
+    }
+
     // Settings and Calls share one page, so the index list has one more
     // entry than there are pages: both map to the same position.
-    private static int indexToPosition(int index) {
+    private int indexToPosition(int index) {
         if (index <= INDEX_CAT) {
             return index;
         }
         if (index == INDEX_SETTINGS || index == INDEX_CALLS) {
-            return POSITION_CALLS_OR_SETTINGS;
+            return callsSettingsPosition();
         }
-        return POSITION_PROFILE;
+        return profilePosition();
     }
 
     private static final int ANIMATOR_ID_TABS_VISIBLE = 0;
@@ -323,7 +335,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs = new GlassTabView[6];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
         tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
-        tabs[INDEX_CAT] = GlassTabView.createCircleTab(context, resourceProvider, GlassTabView.TabAnimation.CAT, R.string.CatTab);
+        if (showCatTab) {
+            tabs[INDEX_CAT] = GlassTabView.createCircleTab(context, resourceProvider, GlassTabView.TabAnimation.CAT, R.string.CatTab);
+        }
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
@@ -334,15 +348,20 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         tabsView.addTabToIgnoreClick(tabs[INDEX_CHATS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CONTACTS]);
-        tabsView.addTabToIgnoreClick(tabs[INDEX_CAT]);
+        if (showCatTab) {
+            tabsView.addTabToIgnoreClick(tabs[INDEX_CAT]);
+        }
         tabsView.addTabToIgnoreClick(tabs[INDEX_PROFILE]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CALLS]);
 
         for (int index = 0; index < tabs.length; index++) {
             final GlassTabView view = tabs[index];
+            if (view == null) {
+                continue;
+            }
 
             final int position = indexToPosition(index);
-            tabs[index].setOnClickListener(v -> {
+            view.setOnClickListener(v -> {
                 if (viewPager.isManualScrolling() || viewPager.isTouch()) {
                     return;
                 }
@@ -759,12 +778,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
-            if (currentPosition != POSITION_CALLS_OR_SETTINGS && dropCallsFragmentAfterPageScroll) {
-                dropFragmentAtPosition(POSITION_CALLS_OR_SETTINGS);
+            if (currentPosition != callsSettingsPosition() && dropCallsFragmentAfterPageScroll) {
+                dropFragmentAtPosition(callsSettingsPosition());
                 dropCallsFragmentAfterPageScroll = false;
             }
-            if (currentPosition != POSITION_PROFILE) {
-                dropFragmentAtPosition(POSITION_PROFILE);
+            if (currentPosition != profilePosition()) {
+                dropFragmentAtPosition(profilePosition());
             }
             if (pendingFolderId != null && currentPosition == POSITION_CHATS && dialogsActivity != null) {
                 dialogsActivity.scrollToFolder(pendingFolderId);
@@ -794,7 +813,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     @Override
     protected int getFragmentsCount() {
-        return TABS_COUNT;
+        return showCatTab ? TABS_COUNT : TABS_COUNT - 1;
     }
 
     /** The Cat page paints its own dark header; every other tab follows the theme. */
@@ -856,13 +875,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             args.putBoolean("needFinishFragment", false);
             args.putBoolean("hasMainTabs", true);
             return new ContactsActivity(args);
-        } else if (position == POSITION_CAT) {
+        } else if (showCatTab && position == POSITION_CAT) {
             Bundle args = new Bundle();
             args.putBoolean("hasMainTabs", true);
             final CatWebFragment cat = new CatWebFragment(args);
             cat.setMainTabsActivityController(new MainTabsActivityControllerImpl());
             return cat;
-        } else if (position == POSITION_CALLS_OR_SETTINGS) {
+        } else if (position == callsSettingsPosition()) {
             if (getUserConfig().showCallsTab) {
                 Bundle args = new Bundle();
                 args.putBoolean("needFinishFragment", false);
@@ -878,7 +897,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             dialogsActivity = new DialogsActivity(args);
             dialogsActivity.setMainTabsActivityController(new MainTabsActivityControllerImpl());
             return dialogsActivity;
-        } else if (position == POSITION_PROFILE) {
+        } else if (position == profilePosition()) {
             Bundle args = new Bundle();
             args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
             args.putBoolean("my_profile", true);
@@ -900,15 +919,22 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     public void selectTab(int position, boolean animated) {
         for (int a = 0; a < tabs.length; a++) {
             GlassTabView tab = tabs[a];
+            if (tab == null) {
+                continue;
+            }
             tab.setSelected(indexToPosition(a) == position, animated);
         }
     }
 
     public void setGestureSelectedOverride(float animatedPosition, boolean allow) {
         for (int index = 0; index < tabs.length; index++) {
+            final GlassTabView tab = tabs[index];
+            if (tab == null) {
+                continue;
+            }
             final int position = indexToPosition(index);
             final float visibility = Math.max(0, 1f - Math.abs(position - animatedPosition));
-            tabs[index].setGestureSelectedOverride(visibility, allow);
+            tab.setGestureSelectedOverride(visibility, allow);
         }
         tabsView.invalidate();
     }
@@ -1043,12 +1069,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         } else if (id == NotificationCenter.callTabsVisibleToggled) {
             final boolean callTabsVisible = getUserConfig().showCallsTab;
             checkUi_callTabVisible(callTabsVisible, true);
-            if (viewPager != null && viewPager.getCurrentPosition() == POSITION_CALLS_OR_SETTINGS) {
+            if (viewPager != null && viewPager.getCurrentPosition() == callsSettingsPosition()) {
                 viewPager.scrollToPosition(POSITION_CHATS);
                 selectTab(POSITION_CHATS, true);
                 dropCallsFragmentAfterPageScroll = true;
             } else {
-                dropFragmentAtPosition(POSITION_CALLS_OR_SETTINGS);
+                dropFragmentAtPosition(callsSettingsPosition());
             }
         } else if (id == NotificationCenter.mainUserInfoChanged) {
             if (tabs != null && tabs[INDEX_PROFILE] != null) {
@@ -1113,7 +1139,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
 
         final float animatedPosition = viewPager.getPositionAnimated();
-        final float isProfile = 1f - MathUtils.clamp(Math.abs(POSITION_PROFILE - animatedPosition), 0, 1);
+        final float isProfile = 1f - MathUtils.clamp(Math.abs(profilePosition() - animatedPosition), 0, 1);
         final float hide = 1f - AndroidUtilities.getNavigationBarThirdButtonsFactor(0, 1f, navigationBarHeight);
         float alpha = (1f - isProfile * hide) * animatorTabsVisible.getFloatValue();
         if (tabletLayout) {
@@ -1288,7 +1314,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
         if (tabs != null) {
             for (GlassTabView tabView : tabs) {
-                tabView.updateColorsLottie();
+                // A brand without the Cat tab leaves that slot null; every
+                // other loop over `tabs` skips nulls for this reason.
+                if (tabView != null) {
+                    tabView.updateColorsLottie();
+                }
             }
         }
     }

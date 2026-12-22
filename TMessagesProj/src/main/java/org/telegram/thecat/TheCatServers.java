@@ -405,11 +405,20 @@ public class TheCatServers {
      * registry). Seed-first and safe to call always.
      */
     public static void startCatNetResolution() {
-        TheCatServer s = thecatServer();
-        if (s == null || !DEFAULT_HOST.equals(s.host) || s.port != DEFAULT_PORT) {
-            return;
+        // Address discovery is an enhancement, never a prerequisite: the
+        // compiled-in seed below is a working server on its own. Anything that
+        // throws in here — a preferences failure, the native library, thread
+        // creation — would otherwise propagate into ApplicationLoader and kill
+        // startup, which is exactly what "cat stopped on open" looks like.
+        try {
+            TheCatServer s = thecatServer();
+            if (s == null || !DEFAULT_HOST.equals(s.host) || s.port != DEFAULT_PORT) {
+                return;
+            }
+            CatNetResolver.getInstance().start(DEFAULT_HOST, DEFAULT_PORT, TheCatServers::reapplyAllAccounts);
+        } catch (Throwable t) {
+            FileLog.d("TheCatServers: catnet start skipped: " + t);
         }
-        CatNetResolver.getInstance().start(DEFAULT_HOST, DEFAULT_PORT, TheCatServers::reapplyAllAccounts);
     }
 
     /**
@@ -421,11 +430,17 @@ public class TheCatServers {
      * and single-flight inside the resolver; safe from any thread.
      */
     public static void refreshCatNetResolution() {
-        TheCatServer s = thecatServer();
-        if (s == null || !DEFAULT_HOST.equals(s.host) || s.port != DEFAULT_PORT) {
-            return;
+        try {
+            TheCatServer s = thecatServer();
+            if (s == null || !DEFAULT_HOST.equals(s.host) || s.port != DEFAULT_PORT) {
+                return;
+            }
+            CatNetResolver.getInstance().refresh(DEFAULT_HOST, DEFAULT_PORT, TheCatServers::reapplyAllAccounts);
+        } catch (Throwable t) {
+            // Called from a broadcast receiver and from the connection-stall
+            // path; a failure to re-discover must not take down either.
+            FileLog.d("TheCatServers: catnet refresh skipped: " + t);
         }
-        CatNetResolver.getInstance().refresh(DEFAULT_HOST, DEFAULT_PORT, TheCatServers::reapplyAllAccounts);
     }
 
     private static void reapplyAllAccounts() {

@@ -72,9 +72,61 @@ public final class Brand {
         return DEFAULT_NAME;
     }
 
-    /** Whether this build carries a brand other than the default one. */
+    private static Boolean customBrand;
+
+    /**
+     * Whether this build carries a brand other than the default one.
+     *
+     * <p>Read from a generated resource, not from {@code AppName}: the name is
+     * localized ("کت" in Persian, "The Cat" in most other locales), so comparing
+     * it to the default English name marked every localized build as branded --
+     * which hid the Tomo wallet and the stock wordmark for all non-English
+     * users. {@code brand-assets.py} writes {@code brand_custom=true} only into
+     * a pack's generated res; the library's default is false.
+     */
     public static boolean isBranded() {
-        return !DEFAULT_NAME.equals(name());
+        if (customBrand != null) {
+            return customBrand;
+        }
+        try {
+            customBrand = ApplicationLoader.applicationContext.getResources()
+                    .getBoolean(R.bool.brand_custom);
+            return customBrand;
+        } catch (Throwable t) {
+            // Context not ready yet: answer for the default build without
+            // caching, so a branded build is detected on the next call.
+            FileLog.e(t);
+            return false;
+        }
+    }
+
+    /**
+     * Stable key for server feature switches ({@code features.*.byBrand}):
+     * the default product's name, or a pack's English name. Never the localized
+     * display name, so a Persian device still matches "TheCat" or "Vibe"
+     * instead of "کت" or "وایب".
+     */
+    public static String key() {
+        if (!isBranded()) {
+            return DEFAULT_NAME;
+        }
+        final String en = readName("en");
+        return TextUtils.isEmpty(en) ? DEFAULT_NAME : en;
+    }
+
+    /**
+     * Whether this build shows the Cat tab in the main tab bar. The tab is the
+     * product's own surface, not part of a brand identity, so a pack that is not
+     * the Cat product turns it off with {@code "show_cat_tab": false} in
+     * brand.json; brand-assets.py writes that into the generated bool resource.
+     */
+    public static boolean showCatTab() {
+        try {
+            return ApplicationLoader.applicationContext.getResources()
+                    .getBoolean(R.bool.brand_show_cat_tab);
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     /**

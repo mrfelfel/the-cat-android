@@ -34,7 +34,15 @@ public class UserConfig extends BaseController {
     // std::vector-backed account list (kMaxTotalAccounts there is 1000) --
     // kept far more conservative here to avoid growing every one of those
     // arrays/loops 100x on a battery/memory-constrained device.
-    public final static int MAX_ACCOUNT_COUNT = 50;
+    //
+    // Do not raise this again: startup eagerly constructs every slot (see
+    // ApplicationLoader.postInitApplication, and the loop in
+    // ensureBackgroundWorkEnabled), and each slot drags in a MessagesStorage
+    // with its own cache4.db and dispatch threads. At 50 that was 178 threads
+    // and ~300 MB PSS on an idle app, enough for the platform to kill Telegram
+    // and the launcher on this device. 8 slots still covers the multi-server
+    // model with room to spare.
+    public final static int MAX_ACCOUNT_COUNT = 8;
 
     private final Object sync = new Object();
     private volatile boolean configLoaded;
@@ -247,6 +255,25 @@ public class UserConfig extends BaseController {
         synchronized (sync) {
             return currentUser != null;
         }
+    }
+
+    /**
+     * Whether this slot has a signed-in account, read straight from its
+     * preferences file -- no controller is created, so startup can decide
+     * whether a slot is worth initializing without paying for it first.
+     * loadConfig() stores the serialized user under "user"; only a real
+     * authorization writes that key.
+     */
+    public static boolean isAccountAuthorizedOnDisk(int num) {
+        if (num <= 0 || num >= MAX_ACCOUNT_COUNT) {
+            return false;
+        }
+        Context ctx = ApplicationLoader.applicationContext;
+        if (ctx == null) {
+            return false;
+        }
+        String fileName = "userconfig" + num;
+        return ctx.getSharedPreferences(fileName, Context.MODE_PRIVATE).contains("user");
     }
 
     public long getClientUserId() {

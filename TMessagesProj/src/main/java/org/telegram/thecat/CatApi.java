@@ -90,6 +90,194 @@ public final class CatApi {
         return UserConfig.selectedAccount;
     }
 
+    /* ── boot snapshot cache ────────────────────────────────────────── */
+
+    /*
+     * The page's first screen asks for four reads at once (home document,
+     * wallet, app profile, leaderboard). On a cold Cat tab that meant four
+     * round-trips before anything rendered, and a 20 s page timeout when the
+     * first connection was slow, surfaced to the user as an error.
+     *
+     * These reads are read-only and safely stale, so the service keeps the
+     * last answer per key: a call is answered from memory immediately and, if
+     * the entry is older than its TTL, refreshed in the background for the
+     * next caller. That is the "prepare data, tell the UI when it is ready"
+     * split — the page never waits on a cold round-trip.
+     */
+
+    private static final class Snap {
+        final JSONObject data;
+        final long at;
+
+        Snap(JSONObject data) {
+            this.data = data;
+            this.at = System.currentTimeMillis();
+        }
+    }
+
+    private static final HashMap<String, Snap> snaps = new HashMap<>();
+    private static int prefetchedAccount = -1;
+
+    /**
+     * Snapshots belong to the signed-in user, not the account slot: the slot
+     * index is reused after a logout and a login with another number, so
+     * keying by it would serve the previous user's wallet and profile.
+     */
+    private static String snapKey(String key) {
+        final TLRPC.User user = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
+        final long uid = user != null ? user.id : 0;
+        return UserConfig.selectedAccount + ":" + uid + "|" + key;
+    }
+
+    private static JSONObject snapGet(String key) {
+        synchronized (snaps) {
+            final Snap s = snaps.get(snapKey(key));
+            return s == null ? null : s.data;
+        }
+    }
+
+    private static long snapAge(String key) {
+        synchronized (snaps) {
+            final Snap s = snaps.get(snapKey(key));
+            return s == null ? Long.MAX_VALUE : System.currentTimeMillis() - s.at;
+        }
+    }
+
+    private static void snapPut(String key, JSONObject data) {
+        if (key == null || data == null) {
+            return;
+        }
+        synchronized (snaps) {
+            snaps.put(snapKey(key), new Snap(data));
+        }
+    }
+
+    private static void snapDropPrefix(String prefix) {
+        final String scopedPrefix = snapKey(prefix);
+        synchronized (snaps) {
+            final java.util.Iterator<String> it = snaps.keySet().iterator();
+            while (it.hasNext()) {
+                if (it.next().startsWith(scopedPrefix)) {
+                    it.remove();
+                }
+            }
+        }
+    }
+
+    /** Drops the reads a money or user action may have changed. */
+    private static void invalidateAfterMutation() {
+        snapDropPrefix("wallet");
+        snapDropPrefix("appProfile:");
+        snapDropPrefix("leaderboard:");
+    }
+
+    /** Money/user state reads must not survive the action that changed them. */
+    private static boolean mutatesBootData(String method) {
+        switch (method) {
+            case "sell":
+            case "cancelListing":
+            case "buy":
+            case "bid":
+            case "withdraw":
+            case "acceptBid":
+            case "transfer":
+            case "callService":
+            case "createCheckout":
+            case "setGiftPrice":
+            case "attachUsername":
+            case "detachUsername":
+            case "surrender":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Answers {@code cb} from the snapshot when one exists. A stale entry also
+     * kicks off {@code refresh} (a callback-less read), so the next call and
+     * the next tab open see fresh data without this caller waiting for it.
+     *
+     * @return true when the snapshot answered the call.
+     */
+    private static boolean fromSnap(String key, long ttlMs, Cb cb, Runnable refresh) {
+        final JSONObject data = snapGet(key);
+        if (data == null) {
+            return false;
+        }
+        if (snapAge(key) > ttlMs) {
+            try {
+                refresh.run();
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            // Hand out a copy so a caller can never mutate the snapshot.
+            ok(cb, new JSONObject(data.toString()));
+        } catch (JSONException e) {
+            ok(cb, data);
+        }
+        return true;
+    }
+
+    /**
+     * The last wallet snapshot, for the page's first paint. Never blocks and
+     * returns null when nothing was read yet.
+     */
+    public static JSONObject cachedWallet() {
+        return snapGet("wallet");
+    }
+
+    /** A newer home document landed; never answer a page from an older one. */
+    public static void dropHomeSnapshot() {
+        snapDropPrefix("homeConfig");
+    }
+
+    /**
+     * Warms the four reads the Cat tab's first screen needs, in parallel with
+     * the WebView's own boot. The network work happens on ConnectionsManager's
+     * threads; {@code whenReady} is posted to the UI thread after all four
+     * have answered (success or failure), so the host can push the fresh
+     * snapshot to a page that is already on screen.
+     *
+     * <p>Only the first call per account does any work; later calls just run
+     * {@code whenReady} immediately on the UI thread.
+     */
+    public static void prefetchBoot(final Runnable whenReady) {
+        final int currentAccount = account();
+        if (prefetchedAccount == currentAccount) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (whenReady != null) {
+                    whenReady.run();
+                }
+            });
+            return;
+        }
+        prefetchedAccount = currentAccount;
+        try {
+            final JSONObject profileArgs = new JSONObject();
+            profileArgs.put("userId", 0);
+            final JSONObject boardArgs = new JSONObject();
+            boardArgs.put("kind", 2);
+            boardArgs.put("limit", 3);
+            final java.util.concurrent.atomic.AtomicInteger left =
+                    new java.util.concurrent.atomic.AtomicInteger(4);
+            final Cb one = (data, code, message) -> {
+                if (left.decrementAndGet() == 0 && whenReady != null) {
+                    AndroidUtilities.runOnUIThread(whenReady);
+                }
+            };
+            homeConfig(one);
+            wallet(one);
+            appProfile(profileArgs, one);
+            leaderboard(boardArgs, one);
+        } catch (Throwable ignored) {
+            if (whenReady != null) {
+                AndroidUtilities.runOnUIThread(whenReady);
+            }
+        }
+    }
+
     private static void send(TLObject req, RequestDelegate cb) {
         ConnectionsManager.getInstance(account()).sendRequest(req, cb);
     }
@@ -119,8 +307,40 @@ public final class CatApi {
         if (args == null) {
             args = new JSONObject();
         }
+        // The refresh lambdas below capture this; `args` itself is reassigned.
+        final JSONObject callArgs = args;
+        if (mutatesBootData(method)) {
+            invalidateAfterMutation();
+        }
         switch (method) {
-            case "homeConfig": homeConfig(cb); break;
+            // Read-only boot reads answer from the snapshot first; a stale
+            // entry refreshes behind the answer instead of blocking the page.
+            case "homeConfig":
+                if (!fromSnap("homeConfig", 5 * 60_000, cb, () -> homeConfig(null))) {
+                    homeConfig(cb);
+                }
+                break;
+            case "wallet":
+                if (!fromSnap("wallet", 10_000, cb, () -> wallet(null))) {
+                    wallet(cb);
+                }
+                break;
+            case "appProfile": {
+                final long uid = callArgs.optLong("userId", 0);
+                final String key = "appProfile:" + uid;
+                if (!fromSnap(key, 60_000, cb, () -> appProfile(callArgs, null))) {
+                    appProfile(callArgs, cb);
+                }
+                break;
+            }
+            case "leaderboard": {
+                final String key = "leaderboard:" + callArgs.optInt("kind", 0)
+                        + ":" + callArgs.optInt("limit", 50);
+                if (!fromSnap(key, 45_000, cb, () -> leaderboard(callArgs, null))) {
+                    leaderboard(callArgs, cb);
+                }
+                break;
+            }
             case "marketList": marketList(args, cb); break;
             case "marketListing": marketListing(args, cb); break;
             case "sell": sell(args, cb); break;
@@ -132,11 +352,8 @@ public final class CatApi {
             case "attachUsername": attachUsername(args, cb); break;
             case "myItems": myItems(args, cb); break;
             case "surrender": surrender(args, cb); break;
-            case "wallet": wallet(cb); break;
             case "transactions": transactions(args, cb); break;
             case "transfer": transfer(args, cb); break;
-            case "leaderboard": leaderboard(args, cb); break;
-            case "appProfile": appProfile(args, cb); break;
             case "ads": ads(args, cb); break;
             case "myAds": myAds(cb); break;
             case "buyAd": buyAd(args, cb); break;
@@ -151,6 +368,7 @@ public final class CatApi {
             case "attachTargets": attachTargets(cb); break;
             case "detachUsername": detachUsername(args, cb); break;
             case "takebackQuote": takebackQuote(cb); break;
+            case "feeQuote": feeQuote(args, cb); break;
             case "takeback": takeback(args, cb); break;
             case "myGifts": myGifts(args, cb); break;
             case "setGiftPrice": setGiftPrice(args, cb); break;
@@ -174,7 +392,9 @@ public final class CatApi {
                     // server JSON with the flavor policy (features.market,
                     // hideWallet) folded in. Returning the raw config let a
                     // page refresh undo that policy.
-                    ok(cb, effectiveConfig(cfg));
+                    final JSONObject effective = effectiveConfig(cfg);
+                    snapPut("homeConfig", effective);
+                    ok(cb, effective);
                     return;
                 }
             }
@@ -183,7 +403,9 @@ public final class CatApi {
             final String stored = CatHomeConfig.effectiveJson();
             if (stored != null) {
                 try {
-                    ok(cb, new JSONObject(stored));
+                    final JSONObject doc = new JSONObject(stored);
+                    snapPut("homeConfig", doc);
+                    ok(cb, doc);
                     return;
                 } catch (JSONException ignored) {
                 }
@@ -346,6 +568,8 @@ public final class CatApi {
                 post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
                 return;
             }
+            // A trade moved money and items: drop any read that predates it.
+            invalidateAfterMutation();
             ok(cb, listingJson((TL_cat.TL_marketListing) response));
         };
     }
@@ -369,6 +593,7 @@ public final class CatApi {
                 o.put("address", w.address != null ? w.address : "");
                 o.put("balance", w.balance);
                 o.put("held", w.held);
+                snapPut("wallet", o);
                 ok(cb, o);
             } catch (JSONException e) {
                 post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
@@ -537,6 +762,7 @@ public final class CatApi {
                 return;
             }
             try {
+                invalidateAfterMutation();
                 final JSONObject o = new JSONObject();
                 o.put("ok", true);
                 ok(cb, o);
@@ -574,6 +800,7 @@ public final class CatApi {
                     entries.put(x);
                 }
                 o.put("entries", entries);
+                snapPut("leaderboard:" + req.kind + ":" + req.limit, o);
                 ok(cb, o);
             } catch (JSONException e) {
                 post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
@@ -600,6 +827,7 @@ public final class CatApi {
                 o.put("starsBalance", p.stars_balance);
                 o.put("score", p.score);
                 o.put("wins", p.wins);
+                snapPut("appProfile:" + req.user_id, o);
                 ok(cb, o);
             } catch (JSONException e) {
                 post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
@@ -1305,6 +1533,57 @@ public final class CatApi {
                 o.put("purchasePrice", q.purchase_price);
                 o.put("gasFee", q.gas_fee);
                 o.put("total", q.purchase_price + q.gas_fee);
+                ok(cb, o);
+            } catch (JSONException e) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+            }
+        });
+    }
+
+    /**
+     * The exact network fee a body of the given kind and canonical size would
+     * cost if the caller signed it now. The transfer dialog asks this before it
+     * submits so the user sees the real fee, not a guess; a ledger with no
+     * schedule answers fee=0, active=false and the dialog shows "رایگان".
+     */
+    private static void feeQuote(JSONObject args, final Cb cb) {
+        final TL_cat.TL_cat_getTomoFeeQuote req = new TL_cat.TL_cat_getTomoFeeQuote();
+        req.kind = args.optString("kind", "transfer");
+        req.bytes = args.optInt("bytes", 0);
+        // For a transfer, pass the real fields so the server builds and measures
+        // the exact body: the fee is then the figure the chain will charge, not
+        // an estimate from a byte count the page guessed.
+        final String to = args.optString("to", "");
+        if (!to.isEmpty()) {
+            req.to = to;
+            req.flags |= 1;
+        }
+        if (args.has("amount")) {
+            req.amount = args.optLong("amount", 0);
+            req.flags |= 2;
+        }
+        final String comment = args.optString("comment", "");
+        if (!comment.isEmpty()) {
+            req.comment = comment;
+            req.flags |= 4;
+        }
+        send(req, (response, error) -> {
+            if (error != null) {
+                fail(cb, error);
+                return;
+            }
+            if (!(response instanceof TL_cat.TL_tomoFeeQuote)) {
+                post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));
+                return;
+            }
+            final TL_cat.TL_tomoFeeQuote q = (TL_cat.TL_tomoFeeQuote) response;
+            try {
+                final JSONObject o = new JSONObject();
+                o.put("kind", q.kind != null ? q.kind : "");
+                o.put("fee", q.fee);
+                o.put("feePayer", q.fee_payer != null ? q.fee_payer : "");
+                o.put("schedule", q.schedule);
+                o.put("active", q.active);
                 ok(cb, o);
             } catch (JSONException e) {
                 post(cb, null, "UNKNOWN", messageFor("UNKNOWN"));

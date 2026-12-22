@@ -132,7 +132,7 @@ final class CatPageBundle {
                 if (zip == null || zip.length == 0) {
                     return;
                 }
-                final byte[] actual = sha256(zip);
+                final String actual = sha256(zip);
                 if (actual == null || !digest.equalsIgnoreCase(actual)) {
                     FileLog.e("CatPageBundle: digest mismatch, keeping the installed page");
                     return;
@@ -261,7 +261,7 @@ final class CatPageBundle {
         }
     }
 
-    private static byte[] sha256(byte[] data) {
+    private static String sha256(byte[] data) {
         try {
             final MessageDigest md = MessageDigest.getInstance("SHA-256");
             final byte[] sum = md.digest(data);
@@ -270,7 +270,7 @@ final class CatPageBundle {
                 sb.append(Character.forDigit((b >> 4) & 0xF, 16));
                 sb.append(Character.forDigit(b & 0xF, 16));
             }
-            return sb.toString().getBytes("UTF-8");
+            return sb.toString();
         } catch (Exception e) {
             return null;
         }

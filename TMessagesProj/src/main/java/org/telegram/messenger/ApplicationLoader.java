@@ -37,6 +37,7 @@ import com.google.android.gms.common.GooglePlayServicesUtil;
 
 import org.json.JSONObject;
 import org.telegram.messenger.voip.VideoCapturerDevice;
+import org.telegram.thecat.CatNetResolver;
 import org.telegram.thecat.TheCatServers;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -287,16 +288,20 @@ public class ApplicationLoader extends Application {
 
                     boolean isSlow = isConnectionSlow();
                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                        // Empty slots have nothing to reconnect: touching them
+                        // builds a native ConnectionsManager per slot for no
+                        // reason, which is real cost on every network flap.
+                        if (a != 0 && !UserConfig.getInstance(a).isClientActivated()) {
+                            continue;
+                        }
                         ConnectionsManager.getInstance(a).checkConnection();
                         FileLoader.getInstance(a).onNetworkChanged(isSlow);
                     }
                     // Address finder: connectivity just changed, so the endpoint
                     // we are pinned to may be the part that died — let catnet
-                    // re-probe and re-point if it finds a better one (throttled
-                    // and no-op for dev/custom servers, see refreshCatNetResolution).
-                    if (isNetworkOnline()) {
-                        TheCatServers.refreshCatNetResolution();
-                    }
+                    // re-probe and re-point if it finds a better one. Debounced
+                    // because one handover arrives as several broadcasts.
+                    scheduleNetworkStateUpdate();
                 }
             };
             IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
@@ -326,7 +331,18 @@ public class ApplicationLoader extends Application {
 
         SharedConfig.loadConfig();
         SharedPrefsHelper.init(applicationContext);
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+        // Only slots that actually hold a session get their controllers built.
+        // Building all slots used to drag in a MessagesStorage (its own cache4.db
+        // plus two dispatch threads) and a native ConnectionsManager for every
+        // unused account -- at MAX_ACCOUNT_COUNT 50 that was 178 threads and
+        // hundreds of MB on an idle app. A slot is "in use" when its own
+        // preferences name an authorized user, which is available straight off
+        // disk before any controller exists (currentUser itself is set by the
+        // loadConfig below).
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a != 0 && !UserConfig.isAccountAuthorizedOnDisk(a)) {
+                continue;
+            }
             UserConfig.getInstance(a).loadConfig();
             MessagesController.getInstance(a);
             if (a == 0) {
@@ -353,7 +369,10 @@ public class ApplicationLoader extends Application {
         }
 
         MediaController.getInstance();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a != 0 && !UserConfig.isAccountAuthorizedOnDisk(a)) {
+                continue;
+            }
             ContactsController.getInstance(a).checkAppAccount();
             DownloadController.getInstance(a);
         }
@@ -645,6 +664,74 @@ public class ApplicationLoader extends Application {
     }
 
     private static long lastNetworkCheck = -1;
+    // Coalesces the platform's connectivity chatter (an antenna drop arrives as
+    // available + lost + capabilities events, often more than once) into one
+    // state check after the link settles. Without the debounce a Wi-Fi to
+    // mobile handover would delete the catnet cache and run a 12 s probe two or
+    // three times in a row.
+    private static final Runnable networkStateUpdate = () -> {
+        boolean online = isNetworkOnline();
+        boolean changed = CatNetResolver.getInstance().onNetworkChanged(online, activeNetworkIdentity());
+        if (online && changed) {
+            TheCatServers.refreshCatNetResolution();
+        }
+    };
+
+    private static void scheduleNetworkStateUpdate() {
+        Utilities.globalQueue.cancelRunnable(networkStateUpdate);
+        Utilities.globalQueue.postRunnable(networkStateUpdate, 1500);
+    }
+
+    // Last transport/INTERNET signature seen by the default-network callback.
+    // Bandwidth, signal-strength and validation changes must not count as a
+    // network switch, or a busy (or flaky) radio would keep resetting the
+    // debounce and the resolver's backoff.
+    private static long lastNetworkSignature = -1;
+
+    private static long networkSignature(NetworkCapabilities caps) {
+        long signature = 0;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) signature |= 1;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) signature |= 2;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) signature |= 4;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) signature |= 8;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) signature |= 16;
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) signature |= 32;
+        // NET_CAPABILITY_VALIDATED is deliberately not part of the signature:
+        // on networks where the validation endpoint is blocked it can flip back
+        // and forth while the link itself is unchanged, and every flip would
+        // otherwise look like a new network and trigger another probe.
+        return signature;
+    }
+
+    // A stable value for "which link is this". The Network instance changes on
+    // every reconnect, which is exactly the event catnet cares about: a
+    // re-attached antenna is a new link even when the transport type is the
+    // same. Paired with the capability signature so a VPN coming up over the
+    // same base network also counts.
+    private static long activeNetworkIdentity() {
+        try {
+            if (connectivityManager == null) {
+                connectivityManager = (ConnectivityManager) applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            }
+            if (connectivityManager == null) {
+                return 0;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network network = connectivityManager.getActiveNetwork();
+                if (network == null) {
+                    return 0;
+                }
+                NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(network);
+                long signature = caps != null ? networkSignature(caps) : 0;
+                return ((long) network.hashCode() << 16) ^ signature;
+            }
+            NetworkInfo info = connectivityManager.getActiveNetworkInfo();
+            return info == null ? 0 : (((long) info.getType() << 8) ^ info.getSubtype());
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     private static void ensureCurrentNetworkGet() {
         final long now = System.currentTimeMillis();
         ensureCurrentNetworkGet(now - lastNetworkCheck > 5000);
@@ -664,11 +751,23 @@ public class ApplicationLoader extends Application {
                             @Override
                             public void onAvailable(@NonNull Network network) {
                                 lastKnownNetworkType = -1;
+                                scheduleNetworkStateUpdate();
+                            }
+
+                            @Override
+                            public void onLost(@NonNull Network network) {
+                                lastKnownNetworkType = -1;
+                                scheduleNetworkStateUpdate();
                             }
 
                             @Override
                             public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
                                 lastKnownNetworkType = -1;
+                                long signature = networkSignature(networkCapabilities);
+                                if (signature != lastNetworkSignature) {
+                                    lastNetworkSignature = signature;
+                                    scheduleNetworkStateUpdate();
+                                }
                             }
                         };
                         connectivityManager.registerDefaultNetworkCallback(networkCallback);

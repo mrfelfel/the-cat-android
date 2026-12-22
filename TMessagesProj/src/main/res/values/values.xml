@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <bool name="isTablet">false</bool>
+    <!-- The Cat tab belongs to TheCat; a brand pack may override this to false. -->
+    <bool name="brand_show_cat_tab">true</bool>
+    <!-- True only in a brand pack's generated res; see Brand.isBranded(). -->
+    <bool name="brand_custom">false</bool>
     <dimen name="custom_notification_corner_radius">2dip</dimen>
     <dimen name="app_widget_background_corner_radius">16dp</dimen>
 </resources>

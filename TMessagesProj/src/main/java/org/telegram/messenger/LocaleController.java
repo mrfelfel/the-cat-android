@@ -72,6 +72,13 @@ public class LocaleController {
     static final int QUANTITY_MANY = 0x0010;
 
     public static boolean isRTL = false;
+    /**
+     * The main chat list (rows, search field, floating buttons, scrollbars)
+     * follows the language direction through this flag while {@link #isRTL}
+     * stays false for Persian; every other screen keeps the stable LTR layout
+     * until it has been ported and verified on a device.
+     */
+    public static boolean isRTLChatList = false;
     public static int nameDisplayOrder = 1;
     public static boolean is24HourFormat = false;
 
@@ -2833,6 +2840,9 @@ public class LocaleController {
             // The Cat: Persian keeps the LTR layout (RTL mirroring is out of scope).
             isRTL = false;
         }
+        isRTLChatList = lang.length() == 2 && (lang.equals("ar") || lang.equals("fa") || lang.equals("he") || lang.equals("iw")) ||
+                lang.startsWith("ar_") || lang.startsWith("fa_") || lang.startsWith("he_") || lang.startsWith("iw_")
+                || currentLocaleInfo != null && currentLocaleInfo.isRtl;
         nameDisplayOrder = lang.equals("ko") ? 2 : 1;
 
         // The Cat: show dates in the Solar Hijri (Jalali) calendar when the UI language is Persian.

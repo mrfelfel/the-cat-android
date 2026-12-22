@@ -7,6 +7,7 @@ import org.telegram.messenger.ApplicationLoader;
 import android.text.TextUtils;
 
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.Utilities;
 import org.telegram.thecat.catnet.mobile.Client;
 import org.telegram.thecat.catnet.mobile.Mobile;
 
@@ -35,7 +36,16 @@ public final class CatNetResolver {
     private static final long TIMEOUT_MS = 12000L;
     // Rate-limit re-runs: the native connection-stall callback and the
     // connectivity receiver can both fire in bursts while an outage lasts.
-    private static final long REFRESH_MIN_INTERVAL_MS = 15000L;
+    // A resolve is not free — it deletes the cached document and re-probes
+    // DNS/resolvers for up to TIMEOUT_MS — so while it keeps failing the
+    // interval doubles up to the cap. On a censored or dead link this used to
+    // run a 12 s radio wake every 15 s indefinitely, which was both a battery
+    // drain and a data cost with nothing to show for it.
+    private static final long REFRESH_MIN_INTERVAL_MS = 60_000L;
+    private static final long REFRESH_MAX_INTERVAL_MS = 10 * 60_000L;
+    // The native call has its own 12 s deadline; this is the margin after which
+    // a call that never returned is treated as wedged (see scheduleWatchdog).
+    private static final long ATTEMPT_WATCHDOG_MS = TIMEOUT_MS + 20_000L;
     /**
      * The document this client reads.
      *
@@ -73,6 +83,39 @@ public final class CatNetResolver {
     private boolean started;
     private boolean running;
     private long lastAttemptAt;
+    // Consecutive failed resolves. Drives the backoff above and is cleared by a
+    // successful resolve or by a network change.
+    private int failureStreak;
+    // Network state as last reported by ApplicationLoader's connectivity
+    // callbacks. False means no attempt is started at all: an offline device
+    // cannot answer a probe, and the 12 s radio wake is pure battery cost.
+    private volatile boolean online;
+    // Identity of the link the last report described (transport + network
+    // instance). A broadcast that repeats the same link and state is ignored:
+    // some OEMs emit CONNECTIVITY_ACTION on ordinary data activity, and
+    // treating those as switches would reset the backoff and delete the cache
+    // every few seconds.
+    private long lastNetworkIdentity = Long.MIN_VALUE;
+    // Bumped on every connectivity change, including a switch between two
+    // working links. A resolve must not publish what it learned on the old link
+    // (Wi-Fi vs mobile can block different endpoints) onto the new one.
+    private int networkGeneration;
+    // Token of the attempt allowed to publish a result, 0 when none. The
+    // watchdog clears it if the native call never returns, so one wedged
+    // gomobile call cannot latch the resolver until process death.
+    private int activeAttempt;
+    private int attemptSeq;
+    // Set by the watchdog when it abandons an in-flight attempt: the token it
+    // gave up on, and the client that attempt owned. The attempt thread clears
+    // both when it finally returns and closes the client then, which is the
+    // only point at which no native call can still be inside it.
+    private int abandonedAttempt;
+    private Client abandonedClient;
+    // Last request, so a stale or abandoned attempt can schedule its own retry
+    // without the caller having to notice.
+    private String lastSeedHost;
+    private int lastSeedPort;
+    private Runnable lastOnNewAddress;
     // Force a transport ("tcp", "ws", "http") or null for auto. Persisted so a
     // dev's choice survives the process; production stays on auto.
     private String transportOverride;
@@ -90,6 +133,7 @@ public final class CatNetResolver {
 
     private CatNetResolver() {
         loadTransportOverride();
+        online = ApplicationLoader.isNetworkOnline();
     }
 
     private static boolean eq(String a, String b) {
@@ -283,10 +327,11 @@ public final class CatNetResolver {
             }
             started = true;
         }
-        if (!reserveAttempt()) {
+        int token = reserveAttempt();
+        if (token == 0) {
             return;
         }
-        runResolve(seedHost, seedPort, onNewAddress, false);
+        runResolve(seedHost, seedPort, onNewAddress, false, token);
     }
 
     /**
@@ -297,31 +342,137 @@ public final class CatNetResolver {
      * at cache expiry. Throttled and single-flight; safe to call from any thread.
      */
     public void refresh(final String seedHost, final int seedPort, final Runnable onNewAddress) {
-        if (!reserveAttempt()) {
-            FileLog.d("CatNetResolver: refresh skipped (throttled or already running)");
+        int token = reserveAttempt();
+        if (token == 0) {
+            FileLog.d("CatNetResolver: refresh skipped (offline, throttled, or already running)");
             return;
         }
-        runResolve(seedHost, seedPort, onNewAddress, true);
+        runResolve(seedHost, seedPort, onNewAddress, true, token);
     }
 
-    /** Single-flight + minimum spacing across both start() and refresh(). */
-    private synchronized boolean reserveAttempt() {
+    /**
+     * Single-flight + minimum spacing across both start() and refresh().
+     * Returns the attempt token to pass to runResolve, or 0 when refused.
+     */
+    private synchronized int reserveAttempt() {
         if (running) {
-            return false;
+            return 0;
+        }
+        if (!online) {
+            return 0;
         }
         long now = SystemClock.elapsedRealtime();
-        if (lastAttemptAt != 0 && now - lastAttemptAt < REFRESH_MIN_INTERVAL_MS) {
-            return false;
+        long minInterval = REFRESH_MIN_INTERVAL_MS;
+        for (int i = 0; i < failureStreak && minInterval < REFRESH_MAX_INTERVAL_MS; i++) {
+            minInterval <<= 1;
+        }
+        if (minInterval > REFRESH_MAX_INTERVAL_MS) {
+            minInterval = REFRESH_MAX_INTERVAL_MS;
+        }
+        if (lastAttemptAt != 0 && now - lastAttemptAt < minInterval) {
+            FileLog.d("CatNetResolver: refresh skipped, " + (now - lastAttemptAt)
+                    + "ms of " + minInterval + "ms (failures=" + failureStreak + ")");
+            return 0;
         }
         running = true;
         lastAttemptAt = now;
+        activeAttempt = ++attemptSeq;
+        return activeAttempt;
+    }
+
+    /**
+     * Network state after ApplicationLoader has debounced the platform
+     * callbacks (Wi-Fi lost, mobile attached, airplane mode, signal returning).
+     * Every call is treated as a possible switch even when the online flag did
+     * not flip: reachability and blocking differ per link, so a resolve that
+     * ran on the old one must not be trusted on the new one.
+     */
+    /**
+     * @return true when this report described a different link or state, so
+     * the caller should re-run discovery; false for a repeated broadcast.
+     */
+    public synchronized boolean onNetworkChanged(boolean value, long identity) {
+        if (value == online && identity == lastNetworkIdentity) {
+            return false;
+        }
+        online = value;
+        lastNetworkIdentity = identity;
+        networkGeneration++;
+        if (value) {
+            // Whatever the old link taught us about what is blocked does not
+            // apply to this one, so the next attempt is immediate and the
+            // failure backoff starts over.
+            failureStreak = 0;
+            lastAttemptAt = 0;
+        }
+        FileLog.d("CatNetResolver: network " + (value ? "available" : "lost")
+                + ", generation=" + networkGeneration);
         return true;
     }
 
-    private void runResolve(final String seedHost, final int seedPort, final Runnable onNewAddress, final boolean discardCache) {
+    private synchronized boolean isAttemptLive(int token, int generation) {
+        return token != 0 && token == activeAttempt && generation == networkGeneration;
+    }
+
+    // A gomobile call has its own deadline, but a wedged one would otherwise
+    // leave `running` true for the life of the process and no later network
+    // event could ever start another attempt. Abandon it and let the next
+    // attempt build a fresh client. The stuck attempt thread notices
+    // activeAttempt moved on, publishes nothing, and closes the client itself
+    // once it returns (see runResolve's finally) -- closing it here would free
+    // an object a native call might still be inside. Because this attempt
+    // counted as a failure, the retry below goes through reserveAttempt's
+    // backoff instead of spinning a new thread every watchdog period.
+    private void scheduleWatchdog(final int token) {
+        Utilities.globalQueue.postRunnable(() -> {
+            boolean retry;
+            synchronized (CatNetResolver.this) {
+                retry = running && token == activeAttempt;
+                if (retry) {
+                    FileLog.d("CatNetResolver: resolve watchdog fired, abandoning attempt");
+                    running = false;
+                    activeAttempt = 0;
+                    abandonedAttempt = token;
+                    abandonedClient = client;
+                    client = null;
+                    if (failureStreak < 8) {
+                        failureStreak++;
+                    }
+                    retry = online;
+                }
+            }
+            if (retry) {
+                String host;
+                int port;
+                Runnable callback;
+                synchronized (CatNetResolver.this) {
+                    host = lastSeedHost;
+                    port = lastSeedPort;
+                    callback = lastOnNewAddress;
+                }
+                if (host != null) {
+                    refresh(host, port, callback);
+                }
+            }
+        }, ATTEMPT_WATCHDOG_MS);
+    }
+
+    private void runResolve(final String seedHost, final int seedPort, final Runnable onNewAddress, final boolean discardCache, final int token) {
         final Context appCtx = ApplicationLoader.applicationContext;
         final String seeds = seedHost + ":" + seedPort;
-        new Thread(() -> {
+        final int attemptGeneration;
+        synchronized (this) {
+            attemptGeneration = networkGeneration;
+            lastSeedHost = seedHost;
+            lastSeedPort = seedPort;
+            lastOnNewAddress = onNewAddress;
+        }
+        scheduleWatchdog(token);
+        Thread attemptThread = new Thread(() -> {
+            boolean resolved = false;
+            boolean stale = false;
+            boolean abandoned = false;
+            Client attemptClient = null;
             try {
                 if (discardCache && appCtx != null) {
                     // Force path: without this the Go side returns the fresh
@@ -335,10 +486,26 @@ public final class CatNetResolver {
                 String cacheDir = appCtx != null ? appCtx.getCacheDir().getAbsolutePath() : "";
                 Client c;
                 synchronized (this) {
-                    if (client == null) {
-                        client = Mobile.newForFile(cacheDir, seeds, TIMEOUT_MS, DOCUMENT);
-                    }
                     c = client;
+                }
+                attemptClient = c;
+                if (c == null) {
+                    // Creating the client loads the Go runtime (~12 MB .so) and
+                    // must not happen under this lock: getResolvedHost() is
+                    // called from TheCatServers.applyServerToAccount, which the
+                    // UI can reach, and a monitor held across that load is a
+                    // main-thread stall on exactly the slow devices that matter.
+                    Client created = Mobile.newForFile(cacheDir, seeds, TIMEOUT_MS, DOCUMENT);
+                    attemptClient = created;
+                    synchronized (this) {
+                        if (client == null) {
+                            client = created;
+                        }
+                        // Use the client this attempt created even if another
+                        // attempt installed a newer one: two threads must never
+                        // share one gomobile object.
+                        c = created;
+                    }
                 }
                 String json = c.resolveJSON(TIMEOUT_MS);
                 FileLog.d("CatNetResolver: resolveJSON -> "
@@ -423,39 +590,63 @@ public final class CatNetResolver {
                     }
                 }
                 boolean changed = false;
-                if (host != null) {
+                // A network switch (or an abandoned attempt) invalidates what
+                // this probe learned: the endpoint that answered on the old
+                // link may be blocked on the new one.
+                boolean live = isAttemptLive(token, attemptGeneration);
+                if (!live) {
+                    stale = true;
+                    FileLog.d("CatNetResolver: discarding result from a superseded attempt");
+                }
+                // "Resolved" here means learned a better endpoint than the seed,
+                // not merely that the call returned. A resolver that keeps
+                // handing back the seed has nothing new to offer, and resetting
+                // the backoff on that would pay for the same 12 s probe every
+                // minute on a link where the seed is the part that is blocked.
+                resolved = live && host != null
+                        && (secretHex != null || !seedHost.equals(host) || port != seedPort);
+                if (live && host != null) {
                     synchronized (this) {
-                        String prevSecret = resolvedSecretHex;
-                        // A resolve that only reached the seed carries no
-                        // endpoints. Replacing the map with an empty one threw
-                        // away the relay endpoints learned by an earlier run,
-                        // and every later reconcile put the connection back on
-                        // the direct socket.
-                        if (!newEps.isEmpty()) {
-                            endpoints.clear();
-                            endpoints.putAll(newEps);
-                        }
-                        if (!host.equals(resolvedHost) || port != resolvedPort
-                                || !eq(resolvedTransport, transport)) {
-                            resolvedHost = host;
-                            resolvedPort = port;
-                            resolvedSecretHex = secretHex;
-                            resolvedTransport = transport;
-                            changed = true;
-                        } else if (secretHex != null && !secretHex.equals(prevSecret)) {
-                            resolvedSecretHex = secretHex;
-                            changed = true;
+                        if (token != activeAttempt || attemptGeneration != networkGeneration) {
+                            // The link changed between the check above and this
+                            // lock; publishing now would apply an endpoint
+                            // measured on the network we just left.
+                            live = false;
+                            stale = true;
+                            FileLog.d("CatNetResolver: discarding result, network changed mid-apply");
+                        } else {
+                            String prevSecret = resolvedSecretHex;
+                            // A resolve that only reached the seed carries no
+                            // endpoints. Replacing the map with an empty one threw
+                            // away the relay endpoints learned by an earlier run,
+                            // and every later reconcile put the connection back on
+                            // the direct socket.
+                            if (!newEps.isEmpty()) {
+                                endpoints.clear();
+                                endpoints.putAll(newEps);
+                            }
+                            if (!host.equals(resolvedHost) || port != resolvedPort
+                                    || !eq(resolvedTransport, transport)) {
+                                resolvedHost = host;
+                                resolvedPort = port;
+                                resolvedSecretHex = secretHex;
+                                resolvedTransport = transport;
+                                changed = true;
+                            } else if (secretHex != null && !secretHex.equals(prevSecret)) {
+                                resolvedSecretHex = secretHex;
+                                changed = true;
+                            }
                         }
                     }
                 }
-                if (changed) {
+                if (live && changed) {
                     // One line a reader can grep for in logcat: which endpoint
                     // will the next connection actually use?
                     FileLog.d("CatNetResolver: endpoint -> " + getTransportLabel()
                             + " host=" + getResolvedHost() + " port=" + getResolvedPort()
                             + (getResolvedSecretHex() != null ? " (with secret)" : " (plain tcp)"));
                 }
-                if (changed && onNewAddress != null) {
+                if (live && changed && onNewAddress != null) {
                     onNewAddress.run();
                 }
             } catch (Throwable t) {
@@ -476,11 +667,85 @@ public final class CatNetResolver {
                 io.canalyze.sdk.Diagnostics.event(
                         io.canalyze.sdk.Diagnostics.NETWORK, "catnet_resolve_failed", why);
             } finally {
+                Client ownedClient = attemptClient;
+                Client orphanedClient = null;
+                boolean retry = false;
                 synchronized (this) {
-                    running = false;
+                    if (token == activeAttempt) {
+                        running = false;
+                        activeAttempt = 0;
+                        if (!stale) {
+                            if (resolved) {
+                                failureStreak = 0;
+                            } else if (failureStreak < 8) {
+                                failureStreak++;
+                            }
+                        }
+                    } else if (token != 0 && token == abandonedAttempt) {
+                        // The watchdog gave up on this attempt and already
+                        // cleared activeAttempt; it kept the client parked in
+                        // abandonedClient because a stuck native call may still
+                        // be inside it. We are past the call, so it is ours to
+                        // dispose of -- the watchdog must not close it while a
+                        // gomobile call could still be using it.
+                        abandoned = true;
+                        abandonedAttempt = 0;
+                        orphanedClient = abandonedClient;
+                        abandonedClient = null;
+                    }
+                    if (ownedClient != null && ownedClient != client && ownedClient != orphanedClient) {
+                        // This attempt's client lost the install race (or the
+                        // resolver has dropped its own). Nothing will ever use
+                        // it again; leaving it alive pins the whole Go runtime
+                        // and its goroutines for the life of the process.
+                        orphanedClient = ownedClient;
+                    }
+                }
+                closeClient(orphanedClient);
+                if (!abandoned) {
+                    // Only a superseded attempt schedules its own retry. The
+                    // watchdog already scheduled one for an abandoned attempt,
+                    // and retrying from both would build a second thread that
+                    // the single-flight guard never knew about.
+                    synchronized (this) {
+                        retry = online && lastSeedHost != null && stale;
+                    }
+                }
+                if (retry) {
+                    String host;
+                    int port;
+                    Runnable callback;
+                    synchronized (this) {
+                        host = lastSeedHost;
+                        port = lastSeedPort;
+                        callback = lastOnNewAddress;
+                    }
+                    // The network changed while this attempt was in flight; the
+                    // refresh that change scheduled was refused because
+                    // `running` was still true, so schedule it now.
+                    refresh(host, port, callback);
                 }
             }
-        }, "CatNetResolver").start();
+        }, "CatNetResolver-" + token);
+        attemptThread.setDaemon(true);
+        attemptThread.start();
+    }
+
+    /**
+     * Dispose of a gomobile client we know no live call can still be using.
+     * close() releases the Go-side object and its goroutines; swallowing a
+     * failure here is safe because the process is only holding memory, not
+     * correctness, when it leaks.
+     */
+    private static void closeClient(Client c) {
+        if (c == null) {
+            return;
+        }
+        try {
+            c.close();
+        } catch (Throwable t) {
+            FileLog.d("CatNetResolver: close failed: " + t);
+        }
     }
 
     /** For logs/support: the gomobile library build id. */

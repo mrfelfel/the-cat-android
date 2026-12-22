@@ -7894,7 +7894,7 @@ public class Theme {
             applyDialogsTheme();
         }
 
-        dialogs_messageNamePaint.setTextSize(dp(14));
+        dialogs_messageNamePaint.setTextSize(dp(13));
         dialogs_timePaint.setTextSize(dp(12));
         dialogs_timePaintBold.setTextSize(dp(12));
         dialogs_timePaintBold.setTypeface(AndroidUtilities.bold());

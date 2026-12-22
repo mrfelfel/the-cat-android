@@ -48,6 +48,8 @@ public final class CatHomeConfig {
             } else {
                 p.edit().putString(KEY, json).apply();
             }
+            // The page's snapshot cache must not outlive this document.
+            CatApi.dropHomeSnapshot();
         } catch (Throwable ignored) {
         }
     }
@@ -78,7 +80,11 @@ public final class CatHomeConfig {
     public static String effectiveJson() {
         final String s = json();
         final boolean market = marketAllowed();
-        if (s == null && market) {
+        // The Tomo/TON wallet belongs to the direct TheCat build only. A store
+        // build or a brand build shows Stars and the premium subscription in
+        // that slot instead. For now this is a policy switch, not server data.
+        final boolean hideWallet = !market || Brand.isBranded();
+        if (s == null && market && !hideWallet) {
             return null;
         }
         try {
@@ -91,9 +97,44 @@ public final class CatHomeConfig {
             if (!market) {
                 f.put("market", false);
             }
+            resolveFeatureSwitches(f);
+            if (hideWallet) {
+                o.put("hideWallet", true);
+            }
             return o.toString();
         } catch (Throwable t) {
             return s;
+        }
+    }
+
+    /**
+     * Folds {@code {"byBrand": {...}}} feature entries into plain booleans. The
+     * page has no brand identity, so a raw object would otherwise read as its
+     * default (usually on), letting a brand veto be ignored.
+     */
+    private static void resolveFeatureSwitches(JSONObject features) {
+        try {
+            final java.util.ArrayList<String> keys = new java.util.ArrayList<>();
+            final java.util.Iterator<String> it = features.keys();
+            while (it.hasNext()) {
+                keys.add(it.next());
+            }
+            for (String key : keys) {
+                final Object value = features.opt(key);
+                boolean on;
+                if (value instanceof Boolean) {
+                    on = (Boolean) value;
+                } else if (value instanceof JSONObject) {
+                    final JSONObject by = ((JSONObject) value).optJSONObject("byBrand");
+                    // A brand may veto; it may not force a feature on.
+                    final String brand = Brand.key();
+                    on = !(by != null && by.has(brand) && !by.optBoolean(brand, true));
+                } else {
+                    continue;
+                }
+                features.put(key, on);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -122,7 +163,8 @@ public final class CatHomeConfig {
             if (v instanceof JSONObject) {
                 final JSONObject by = ((JSONObject) v).optJSONObject("byBrand");
                 // A brand may veto; it may not force a feature on.
-                if (by != null && by.has(Brand.name()) && !by.optBoolean(Brand.name(), true)) {
+                final String brand = Brand.key();
+                if (by != null && by.has(brand) && !by.optBoolean(brand, true)) {
                     return false;
                 }
                 return def;

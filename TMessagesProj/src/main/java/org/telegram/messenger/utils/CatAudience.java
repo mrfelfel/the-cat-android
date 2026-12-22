@@ -31,6 +31,18 @@ public final class CatAudience {
 
     /** Country calling code for Iran. */
     public static final String IRAN_PHONE_CODE = "98";
+    /**
+     * The shared +888 range. Telegram issues these to anonymous numbers and to
+     * service accounts, so the digits say nothing about where the person is —
+     * which is exactly why the country-code check fell through to FOREIGN and
+     * hid every payment entry point from an operator who holds one.
+     *
+     * <p>Treating it as Iranian is the operator's decision (2026-12-22): a +888
+     * account can now pay, and a real +98 number still wins outright because it
+     * is checked first. It is deliberately NOT a "guess": a +888 number is a
+     * signed-in account, which is the same conclusive signal a +98 number is.
+     */
+    public static final String ANONYMOUS_PHONE_PREFIX = "888";
     /** Iran's MCC; the first three digits of a SIM/network operator code. */
     public static final String IRAN_MCC = "432";
     /** Iranian national numbers are 10 digits after the country code. */
@@ -82,6 +94,15 @@ public final class CatAudience {
                 rest = rest.substring(1);
             }
             return rest.length() == IRAN_NATIONAL_LENGTH ? IRAN : UNKNOWN;
+        }
+
+        // The +888 range: an anonymous or service number, so the digits carry
+        // no country at all. Without this it either fell to FOREIGN (a long
+        // enough number) or stayed UNKNOWN (8881000 is seven digits), and with
+        // no +98 anywhere the install was pinned to FOREIGN for good and every
+        // payment entry point stayed hidden.
+        if (digits.startsWith(ANONYMOUS_PHONE_PREFIX)) {
+            return IRAN;
         }
 
         // A plausible international number with another country's code. Kept

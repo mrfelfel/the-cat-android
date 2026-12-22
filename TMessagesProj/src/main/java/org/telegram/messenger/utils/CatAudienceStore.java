@@ -19,10 +19,12 @@ import org.telegram.messenger.FileLog;
  *   <li><b>A guess is never final.</b> Before a phone number is known the
  *       audience is only a guess, cached so the first screen already looks
  *       right, and marked as such. The first confirmed phone code replaces it.
- *   <li><b>A confirmed answer does not flip.</b> Once {@link CatAudience#fromPhoneCode}
- *       has decided, nothing else may override it — not a SIM swap, not a
- *       network change. A user who signed up with +98 is Iranian for the life
- *       of the install even if they travel.
+ *   <li><b>A confirmed Iranian answer does not flip.</b> Once
+ *       {@link CatAudience#fromPhoneCode} has decided IRAN, nothing else may
+ *       override it — not a SIM swap, not a network change. A foreign answer is
+ *       different: an install can hold a foreign test account and the user's
+ *       real +98 account at once, so a conclusive Iranian phone always upgrades
+ *       a stale foreign answer.
  * </ul>
  */
 public final class CatAudienceStore {
@@ -59,8 +61,12 @@ public final class CatAudienceStore {
     }
 
     /**
-     * The audience for an account whose phone number is known. Confirms and
-     * caches on the first conclusive reading, then keeps that answer.
+     * The audience for an account whose phone number is known.
+     *
+     * <p>Iranian is sticky and outranks a stale foreign answer: an install that
+     * has a +888 test account must become Iranian as soon as a +98 account
+     * signs in. A confirmed Iranian answer is never downgraded by a second
+     * account.
      */
     public static int forPhone(String phone) {
         int decided = CatAudience.fromPhoneCode(phone);
@@ -71,10 +77,16 @@ public final class CatAudienceStore {
         if (p == null) {
             return decided;
         }
+        if (decided == CatAudience.IRAN) {
+            p.edit()
+                    .putInt(KEY_AUDIENCE, CatAudience.IRAN)
+                    .putBoolean(KEY_CONFIRMED, true)
+                    .apply();
+            return CatAudience.IRAN;
+        }
         if (isConfirmed()) {
-            // Already locked by an earlier sign-in. A second account on the
-            // same install must not re-open payments, and must not take them
-            // away either: the store decision is per install.
+            // A confirmed foreign answer stays until a +98 phone appears; a
+            // confirmed Iranian one must not be taken away by this account.
             return p.getInt(KEY_AUDIENCE, decided);
         }
         p.edit()
@@ -85,25 +97,43 @@ public final class CatAudienceStore {
     }
 
     /**
-     * Settles the answer for this launch: confirms from any already-signed-in
-     * account first, then falls back to the device guess. Never overwrites a
-     * confirmed answer, so this is safe to call on every launch.
+     * Settles the answer for this launch: scans every already-signed-in
+     * account first, then falls back to the device guess.
      *
      * <p>The confirmed-account pass is not redundant with the sign-in hook. An
      * existing user who updates the app never passes through
      * {@code LoginActivity.onAuthSuccess} again, so without reading their
      * stored number here they would keep whatever the device signals guessed —
      * and a guessed FOREIGN would hide payments from them permanently.
+     *
+     * <p>All slots are scanned, not just the first: an install can hold a
+     * foreign test account next to the user's real +98 account, and Iran wins
+     * over a stale foreign answer.
      */
     public static int refreshGuess() {
-        if (!isConfirmed()) {
-            String phone = firstSignedInPhone();
-            if (phone != null && forPhone(phone) != CatAudience.UNKNOWN) {
-                return current();
+        final int fromPhones = audienceFromSignedInPhones();
+        if (fromPhones == CatAudience.IRAN) {
+            SharedPreferences p = prefs();
+            if (p != null) {
+                p.edit()
+                        .putInt(KEY_AUDIENCE, CatAudience.IRAN)
+                        .putBoolean(KEY_CONFIRMED, true)
+                        .apply();
             }
+            return CatAudience.IRAN;
         }
         if (isConfirmed()) {
             return current();
+        }
+        if (fromPhones == CatAudience.FOREIGN) {
+            SharedPreferences p = prefs();
+            if (p != null) {
+                p.edit()
+                        .putInt(KEY_AUDIENCE, CatAudience.FOREIGN)
+                        .putBoolean(KEY_CONFIRMED, true)
+                        .apply();
+            }
+            return CatAudience.FOREIGN;
         }
         int simCountry = CatAudience.fromSimCountry(simCountryIso());
         int operator = CatAudience.fromOperatorCode(operatorCode());
@@ -116,22 +146,64 @@ public final class CatAudienceStore {
         return guess == CatAudience.UNKNOWN ? current() : guess;
     }
 
-    /** Phone of the first signed-in account, or null when none is active. */
-    private static String firstSignedInPhone() {
-        try {
-            for (int a = 0; a < org.telegram.messenger.UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(a);
-                if (config != null && config.isClientActivated()) {
-                    String phone = config.getClientPhone();
-                    if (!TextUtils.isEmpty(phone)) {
-                        return phone;
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            FileLog.d("CatAudience: no signed-in account readable: " + t);
+    /**
+     * The audience across every signed-in account. Iran wins outright when any
+     * slot has a +98 number; otherwise a conclusive foreign number decides.
+     *
+     * <p>Reads each slot's stored user record from its prefs instead of
+     * {@code UserConfig.getClientPhone()}: this runs before the accounts are
+     * loaded (see the startup call in {@code ApplicationLoader}), and at that
+     * point every {@code UserConfig.currentUser} is still null — the phone
+     * scan would answer "no opinion" for an install that has been signed in
+     * for months. The serialized user is the same record the account loads a
+     * moment later, so the answer matches without touching the controller
+     * graph early.
+     */
+    private static int audienceFromSignedInPhones() {
+        boolean foreign = false;
+        final Context ctx = ApplicationLoader.applicationContext;
+        if (ctx == null) {
+            return CatAudience.UNKNOWN;
         }
-        return null;
+        for (int a = 0; a < org.telegram.messenger.UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            final String phone = storedPhone(ctx, a);
+            if (TextUtils.isEmpty(phone)) {
+                continue;
+            }
+            final int decided = CatAudience.fromPhoneCode(phone);
+            if (decided == CatAudience.IRAN) {
+                return CatAudience.IRAN;
+            }
+            if (decided == CatAudience.FOREIGN) {
+                foreign = true;
+            }
+        }
+        return foreign ? CatAudience.FOREIGN : CatAudience.UNKNOWN;
+    }
+
+    /** The phone saved in an account slot's user blob, or null when the slot is empty. */
+    private static String storedPhone(Context ctx, int account) {
+        try {
+            // Same preference files UserConfig.getPreferences() returns.
+            final String name = account == 0 ? "userconfing" : "userconfig" + account;
+            final SharedPreferences p = ctx.getSharedPreferences(name, Context.MODE_PRIVATE);
+            final String raw = p.getString("user", null);
+            if (TextUtils.isEmpty(raw)) {
+                return null;
+            }
+            final byte[] bytes = android.util.Base64.decode(raw, android.util.Base64.DEFAULT);
+            if (bytes == null) {
+                return null;
+            }
+            final org.telegram.tgnet.SerializedData data = new org.telegram.tgnet.SerializedData(bytes);
+            final org.telegram.tgnet.TLRPC.User user =
+                    org.telegram.tgnet.TLRPC.User.TLdeserialize(data, data.readInt32(false), false);
+            data.cleanup();
+            return user == null ? null : user.phone;
+        } catch (Throwable t) {
+            FileLog.d("CatAudience: stored phone unreadable for account " + account + ": " + t);
+            return null;
+        }
     }
 
     /**

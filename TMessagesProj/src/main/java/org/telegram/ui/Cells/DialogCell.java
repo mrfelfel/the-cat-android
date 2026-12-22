@@ -634,6 +634,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private boolean drawPremium;
     private final View emojiStatusView;
     private final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable emojiStatus;
+    // Non-zero when the emoji status is rendered inline in the name layout
+    // (RTL chat list) instead of the separately positioned view.
+    private long inlineEmojiStatusId;
     private final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable botVerification;
 
     private int drawScam;
@@ -1054,10 +1057,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             int paddingStart = dp(messagePaddingStart - (useForceThreeLines || SharedConfig.useThreeLinesLayout ? 29 : 27));
             int x, y;
             if (inPreviewMode) {
-                x = dp(8);//LocaleController.isRTL ? (right - left) - paddingStart : paddingStart;
+                x = dp(8);//LocaleController.isRTLChatList ? (right - left) - paddingStart : paddingStart;
                 y = (getMeasuredHeight() - checkBox.getMeasuredHeight()) >> 1;
             } else {
-                x = LocaleController.isRTL ? (right - left) - paddingStart : paddingStart;
+                x = LocaleController.isRTLChatList ? (right - left) - paddingStart : paddingStart;
                 y = dp(chekBoxPaddingTop + (useForceThreeLines || SharedConfig.useThreeLinesLayout ? 6 : 0));
             }
             checkBox.layout(x, y, x + checkBox.getMeasuredWidth(), y + checkBox.getMeasuredHeight());
@@ -1232,6 +1235,24 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private static final float BADGE_DRAWABLE_SIZE = 16;
     private static final float BADGE_DRAWABLE_OFFSET = (BADGE_SIZE - BADGE_DRAWABLE_SIZE) / 2f;
 
+    // Paragraph direction of a name: the first strong character decides, exactly
+    // like StaticLayout and the bidi algorithm do for the line.
+    private static boolean startsWithRtl(CharSequence text) {
+        if (text == null) {
+            return false;
+        }
+        for (int i = 0, n = text.length(); i < n; i++) {
+            final byte directionality = Character.getDirectionality(text.charAt(i));
+            if (directionality == Character.DIRECTIONALITY_RIGHT_TO_LEFT || directionality == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) {
+                return true;
+            }
+            if (directionality == Character.DIRECTIONALITY_LEFT_TO_RIGHT) {
+                return false;
+            }
+        }
+        return false;
+    }
+
     public void buildLayout() {
         if (isTransitionSupport) {
             return;
@@ -1249,10 +1270,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             Theme.dialogs_messagePaint[0].setTextSize(dp(16));
             Theme.dialogs_messagePrintingPaint[0].setTextSize(dp(16));
 
-            Theme.dialogs_namePaint[1].setTextSize(dp(16));
-            Theme.dialogs_nameEncryptedPaint[1].setTextSize(dp(16));
-            Theme.dialogs_messagePaint[1].setTextSize(dp(15));
-            Theme.dialogs_messagePrintingPaint[1].setTextSize(dp(15));
+            Theme.dialogs_namePaint[1].setTextSize(dp(15));
+            Theme.dialogs_nameEncryptedPaint[1].setTextSize(dp(15));
+            Theme.dialogs_messagePaint[1].setTextSize(dp(14));
+            Theme.dialogs_messagePrintingPaint[1].setTextSize(dp(14));
 
             Theme.dialogs_messagePaint[1].setColor(Theme.dialogs_messagePaint[1].linkColor = Theme.getColor(Theme.key_chats_message_threeLines, resourcesProvider));
             paintIndex = 1;
@@ -1288,6 +1309,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         drawVerified = false;
         drawBotVerified = false;
         drawPremium = false;
+        inlineEmojiStatusId = 0;
         drawForwardIcon = false;
         drawGiftIcon = false;
         drawScam = 0;
@@ -1341,7 +1363,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 drawNameLock = true;
                 if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
                     nameLockTop = dp(12.5f);
-                    if (!LocaleController.isRTL) {
+                    if (!LocaleController.isRTLChatList) {
                         nameLockLeft = dp(messagePaddingStart + 6);
                         nameLeft = dp(messagePaddingStart + 10) + Theme.dialogs_lockDrawable.getIntrinsicWidth();
                     } else {
@@ -1350,7 +1372,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     }
                 } else {
                     nameLockTop = dp(16.5f);
-                    if (!LocaleController.isRTL) {
+                    if (!LocaleController.isRTLChatList) {
                         nameLockLeft = dp(messagePaddingStart + 4);
                         nameLeft = dp(messagePaddingStart + 8) + Theme.dialogs_lockDrawable.getIntrinsicWidth();
                     } else {
@@ -1361,13 +1383,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else {
                 drawVerified = !forbidVerified && customDialog.verified;
                 if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
-                    if (!LocaleController.isRTL) {
+                    if (!LocaleController.isRTLChatList) {
                         nameLeft = dp(messagePaddingStart + 6);
                     } else {
                         nameLeft = dp(22);
                     }
                 } else {
-                    if (!LocaleController.isRTL) {
+                    if (!LocaleController.isRTLChatList) {
                         nameLeft = dp(messagePaddingStart + 4);
                     } else {
                         nameLeft = dp(18);
@@ -1433,13 +1455,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             nameString = customDialog.name;
         } else {
             if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     nameLeft = dp(messagePaddingStart + 6);
                 } else {
                     nameLeft = dp(22);
                 }
             } else {
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     nameLeft = dp(messagePaddingStart + 4);
                 } else {
                     nameLeft = dp(18);
@@ -1451,7 +1473,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     drawNameLock = true;
                     if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
                         nameLockTop = dp(12.5f);
-                        if (!LocaleController.isRTL) {
+                        if (!LocaleController.isRTLChatList) {
                             nameLockLeft = dp(messagePaddingStart + 6);
                             nameLeft = dp(messagePaddingStart + 10) + Theme.dialogs_lockDrawable.getIntrinsicWidth();
                         } else {
@@ -1460,7 +1482,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         }
                     } else {
                         nameLockTop = dp(16.5f);
-                        if (!LocaleController.isRTL) {
+                        if (!LocaleController.isRTLChatList) {
                             nameLockLeft = dp(messagePaddingStart + 4);
                             nameLeft = dp(messagePaddingStart + 8) + Theme.dialogs_lockDrawable.getIntrinsicWidth();
                         } else {
@@ -1482,8 +1504,18 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             Theme.dialogs_fakeDrawable.checkText();
                         } else if (DialogObject.getEmojiStatusDocumentId(chat.emoji_status) != 0) {
                             drawPremium = true;
-                            nameLayoutEllipsizeByGradient = true;
-                            emojiStatus.center = LocaleController.isRTL;
+                            // The RTL list mirrors the row by hand, where a gradient
+                            // fade anchored to the LTR block edge lands on the
+                            // status itself; the plain ellipsis + reserved slot is
+                            // the layout-neutral choice there.
+                            nameLayoutEllipsizeByGradient = !LocaleController.isRTLChatList;
+                            if (LocaleController.isRTLChatList) {
+                                // The status is part of the name line: it keeps the
+                                // row's own metrics and animation, and always ends
+                                // up on the name's trailing (left) side.
+                                inlineEmojiStatusId = DialogObject.getEmojiStatusDocumentId(chat.emoji_status);
+                            }
+                            emojiStatus.center = LocaleController.isRTLChatList;
                             emojiStatus.set(DialogObject.getEmojiStatusDocumentId(chat.emoji_status), false);
                             emojiStatus.setParticles(DialogObject.isEmojiStatusCollectible(chat.emoji_status), false);
                         } else {
@@ -1505,13 +1537,16 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         drawPremium = MessagesController.getInstance(currentAccount).isPremiumUser(user) && UserConfig.getInstance(currentAccount).clientUserId != user.id && user.id != 0;
                         if (drawPremium) {
                             Long emojiStatusId = UserObject.getEmojiStatusDocumentId(user);
-                            emojiStatus.center = LocaleController.isRTL;
+                            emojiStatus.center = LocaleController.isRTLChatList;
                             if (emojiStatusId != null) {
-                                nameLayoutEllipsizeByGradient = true;
+                                nameLayoutEllipsizeByGradient = !LocaleController.isRTLChatList;
+                                if (LocaleController.isRTLChatList) {
+                                    inlineEmojiStatusId = emojiStatusId;
+                                }
                                 emojiStatus.set(emojiStatusId, false);
                                 emojiStatus.setParticles(DialogObject.isEmojiStatusCollectible(user.emoji_status), false);
                             } else {
-                                nameLayoutEllipsizeByGradient = true;
+                                nameLayoutEllipsizeByGradient = !LocaleController.isRTLChatList;
                                 emojiStatus.set(PremiumGradient.getInstance().premiumStarDrawableMini, false);
                                 emojiStatus.setParticles(false, false);
                             }
@@ -2261,7 +2296,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             timeWidth = (int) Math.ceil(tp.measureText(timeString));
             timeLayout = new StaticLayout(timeString, tp, timeWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
             timeWidth += dp(getIsPinned() ? 24 : 0);
-            if (!LocaleController.isRTL) {
+            if (!LocaleController.isRTLChatList) {
                 timeLeft = getMeasuredWidth() - dp(15) - timeWidth;
             } else {
                 timeLeft = dp(15);
@@ -2274,7 +2309,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         int timeLeftOffset = 0;
         if (drawLock2()) {
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 lock2Left = timeLeft + timeWidth + dp(4);
             } else {
                 lock2Left = timeLeft - Theme.dialogs_lock2Drawable.getIntrinsicWidth() - dp(4);
@@ -2283,19 +2318,26 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             timeWidth += timeLeftOffset;
         }
 
-        if (!LocaleController.isRTL) {
+        if (!LocaleController.isRTLChatList) {
             nameWidth = getMeasuredWidth() - nameLeft - dp(14 + 8) - timeWidth;
         } else {
-            nameWidth = getMeasuredWidth() - nameLeft - dp(messagePaddingStart + 5 + 8) - timeWidth;
+            // One text column: the preview and username layouts start at
+            // messageLeft with messageWidth, so the name's right edge has to land
+            // on that same edge (messageLeft + messageWidth) instead of carrying
+            // an inset of its own.
+            final int nameColumnEnd = (useForceThreeLines || SharedConfig.useThreeLinesLayout)
+                    ? dp(messagePaddingStart + 5)   // 3-line: text starts at 16, inset 77
+                    : dp(messagePaddingStart - 2);  // 2-line: text starts at 22, inset 70
+            nameWidth = getMeasuredWidth() - nameLeft - nameColumnEnd - timeWidth;
             nameLeft += timeWidth;
         }
         if (drawNameLock) {
-            nameWidth -= dp(LocaleController.isRTL ? 8 : 4) + Theme.dialogs_lockDrawable.getIntrinsicWidth();
+            nameWidth -= dp(LocaleController.isRTLChatList ? 8 : 4) + Theme.dialogs_lockDrawable.getIntrinsicWidth();
         }
         if (drawClock) {
             int w = Theme.dialogs_clockDrawable.getIntrinsicWidth() + dp(5);
             nameWidth -= w;
-            if (!LocaleController.isRTL) {
+            if (!LocaleController.isRTLChatList) {
                 clockDrawLeft = timeLeft - timeLeftOffset - w;
             } else {
                 clockDrawLeft = timeLeft + timeWidth + dp(5);
@@ -2306,7 +2348,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             nameWidth -= w;
             if (drawCheck1) {
                 nameWidth -= Theme.dialogs_halfCheckDrawable.getIntrinsicWidth() - dp(8);
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     halfCheckDrawLeft = timeLeft - timeLeftOffset - w;
                     checkDrawLeft = halfCheckDrawLeft - dp(5.5f);
                 } else {
@@ -2315,7 +2357,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     nameLeft += w + Theme.dialogs_halfCheckDrawable.getIntrinsicWidth() - dp(8);
                 }
             } else {
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     checkDrawLeft1 = timeLeft - timeLeftOffset - w;
                 } else {
                     checkDrawLeft1 = timeLeft + timeWidth + dp(5);
@@ -2326,45 +2368,48 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         nameAdditionalsForChannelSubscriber = 0;
         final boolean reserveMuteSlot = (dialogMuted || isHiddenInCommunity || drawUnmute || dialogMutedProgress > 0) && !drawVerified && drawScam == 0;
-        if (drawPremium && emojiStatus.getDrawable() != null) {
+        // An inline emoji status lives inside the name layout, so it must not
+        // also reserve a separate slot on the time side.
+        final boolean separatePremiumBadge = drawPremium && inlineEmojiStatusId == 0;
+        if (separatePremiumBadge && emojiStatus.getDrawable() != null) {
             int w = dp(6 + 24 + 6);
             if (reserveMuteSlot) {
                 w += dp(6) + Theme.dialogs_muteDrawable.getIntrinsicWidth();
             }
             nameWidth -= w;
             nameAdditionalsForChannelSubscriber += w;
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 nameLeft += w;
             }
         } else if (reserveMuteSlot) {
             int w = dp(6) + Theme.dialogs_muteDrawable.getIntrinsicWidth();
-            if (drawPremium) {
+            if (separatePremiumBadge) {
                 w += dp(6 + 24 + 6);
             }
             nameWidth -= w;
             nameAdditionalsForChannelSubscriber += w;
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 nameLeft += w;
             }
         } else if (drawVerified) {
             int w = dp(6) + Theme.dialogs_verifiedDrawable.getIntrinsicWidth();
             nameWidth -= w;
             nameAdditionalsForChannelSubscriber += w;
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 nameLeft += w;
             }
-        } else if (drawPremium) {
+        } else if (separatePremiumBadge) {
             int w = dp(6 + 24 + 6);
             nameWidth -= w;
             nameAdditionalsForChannelSubscriber += w;
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 nameLeft += w;
             }
         } else if (drawScam != 0) {
             int w = dp(6) + (drawScam == 1 ? Theme.dialogs_scamDrawable : Theme.dialogs_fakeDrawable).getIntrinsicWidth();
             nameWidth -= w;
             nameAdditionalsForChannelSubscriber += w;
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 nameLeft += w;
             }
         }
@@ -2373,12 +2418,15 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
         if (namePaddingEnd > 0) {
             nameWidth -= namePaddingEnd;
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 nameLeft += namePaddingEnd;
             }
         }
         try {
-            int ellipsizeWidth = nameWidth - dp(12);
+            // Leave room for the inline emoji status before ellipsizing the
+            // name, so the status is never the part that gets cut off.
+            final int inlineStatusReserve = inlineEmojiStatusId != 0 ? dp(24) : 0;
+            int ellipsizeWidth = nameWidth - dp(12) - inlineStatusReserve;
             if (ellipsizeWidth < 0) {
                 ellipsizeWidth = 0;
             }
@@ -2404,6 +2452,28 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     nameStringFinal = s;
                 }
             }
+            if (inlineEmojiStatusId != 0) {
+                final AnimatedEmojiSpan statusSpan = new AnimatedEmojiSpan(
+                        inlineEmojiStatusId, Theme.dialogs_namePaint[paintIndex].getFontMetricsInt());
+
+                final SpannableStringBuilder statusBuilder = new SpannableStringBuilder(nameStringFinal);
+                statusBuilder.append('\u00A0');
+                final int statusStart = statusBuilder.length();
+                statusBuilder.append('\u00A0');
+                statusBuilder.setSpan(statusSpan, statusStart, statusBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                nameStringFinal = statusBuilder;
+
+            }
+            if (LocaleController.isRTLChatList && !startsWithRtl(nameStringFinal)) {
+                // A Latin name keeps its own letters LTR, but the line as a whole
+                // has to read from the avatar side like a Persian one: the RLM
+                // makes the paragraph right-to-left, so ALIGN_NORMAL parks the
+                // name on the column's right edge and the trailing status ends up
+                // on the name's left for both scripts.
+                final SpannableStringBuilder directed = new SpannableStringBuilder("\u200F");
+                directed.append(nameStringFinal);
+                nameStringFinal = directed;
+            }
             if (twoLinesForName) {
                 nameLayout = StaticLayoutEx.createStaticLayout(nameStringFinal, Theme.dialogs_namePaint[paintIndex], ellipsizeWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false, TextUtils.TruncateAt.END, ellipsizeWidth, 2);
             } else {
@@ -2424,7 +2494,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         int thumbLeft;
         if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
             avatarTop = dp(11);
-            messageNameTop = dp(32);
+            // Three lines share one baseline grid: 10 / 32.5 / 52 put the caps at
+            // an even ~20.5dp rhythm with Vazir's own ascent, so no two lines
+            // crowd each other regardless of the size step between them.
+            messageNameTop = dp(32.5f);
             timeTop = dp(13);
             errorTop = dp(42.33f);
             pinTop = dp(43);
@@ -2432,7 +2505,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             checkDrawTop = dp(13);
             messageWidth = getMeasuredWidth() - dp(messagePaddingStart + 21);
 
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 buttonLeft = typingLeft = messageLeft = messageNameLeft = dp(16);
                 avatarLeft = getMeasuredWidth() - dp(56 + avatarStart);
                 thumbLeft = avatarLeft - dp(13 + 18);
@@ -2453,9 +2526,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             pinTop = dp(39);
             countTop = isTopic ? dp(35f) : dp(38f);
             checkDrawTop = dp(17);
-            messageWidth = getMeasuredWidth() - dp(messagePaddingStart + 20 - (LocaleController.isRTL ? 0 : 12));
+            messageWidth = getMeasuredWidth() - dp(messagePaddingStart + 20 - (LocaleController.isRTLChatList ? 0 : 12));
 
-            if (LocaleController.isRTL) {
+            if (LocaleController.isRTLChatList) {
                 buttonLeft = typingLeft = messageLeft = messageNameLeft = dp(22);
                 avatarLeft = getMeasuredWidth() - dp(52 + avatarStart);
                 thumbLeft = avatarLeft - dp(11 + (thumbsCount * (thumbSize + 2) - 2));
@@ -2469,7 +2542,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 thumbImage[i].setImageCoords(thumbLeft + (thumbSize + 2) * i, avatarTop + dp(30) + (twoLinesForName ? dp(20) : 0) - (!(useForceThreeLines || SharedConfig.useThreeLinesLayout) && tags != null && !tags.isEmpty() ? dp(9) : 0), dp(thumbSize), dp(thumbSize));
             }
         }
-        if (LocaleController.isRTL) {
+        if (LocaleController.isRTLChatList) {
             tagsRight = getMeasuredWidth() - dp(messagePaddingStart);
             tagsLeft = dp(64);
         } else {
@@ -2484,7 +2557,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             checkDrawTop -= dp(6);
         }
         if (getIsPinned()) {
-            if (!LocaleController.isRTL) {
+            if (!LocaleController.isRTLChatList) {
                 pinLeft = getMeasuredWidth() - Theme.dialogs_pinnedDrawable.getIntrinsicWidth() - dp(14);
             } else {
                 pinLeft = dp(14);
@@ -2493,7 +2566,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         if (drawError) {
             int w = dp(21 + 8);
             messageWidth -= w;
-            if (!LocaleController.isRTL) {
+            if (!LocaleController.isRTLChatList) {
                 errorLeft = getMeasuredWidth() - dp(36.3333f);
             } else {
                 errorLeft = dp(15.666f);
@@ -2508,7 +2581,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 countLayout = new StaticLayout(countString, Theme.dialogs_countTextPaint2, countWidth, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
                 int w = countWidth + dp(BADGE_GAP);
                 messageWidth -= w;
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     countLeft = getMeasuredWidth() - dp(BADGE_MARGIN) - (countWidth + dp(BADGE_TEXT_PADDING * 2));
                 } else {
                     countLeft = dp(BADGE_MARGIN);
@@ -2530,7 +2603,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
                 int w = mentionWidth + dp(BADGE_GAP);
                 messageWidth -= w;
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     mentionLeft = getMeasuredWidth() - (mentionWidth + dp(BADGE_TEXT_PADDING * 2)) - dp(BADGE_MARGIN) - (countWidth != 0 ? countWidth + dp(BADGE_GAP) : 0);
                 } else {
                     mentionLeft = dp(BADGE_MARGIN) + (countWidth != 0 ? countWidth + dp(BADGE_GAP) : 0);
@@ -2546,7 +2619,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (drawReactionMention) {
                 int w = dp(25);
                 messageWidth -= w;
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     reactionMentionLeft = getMeasuredWidth() - dp(BADGE_SIZE + BADGE_MARGIN);
                     if (drawMention) {
                         reactionMentionLeft -= (mentionWidth != 0 ? (mentionWidth + dp(BADGE_GAP)) : 0);
@@ -2571,7 +2644,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (drawPollVotesMention) {
                 int w = dp(25);
                 messageWidth -= w;
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     pollVotesMentionLeft = getMeasuredWidth() - dp(BADGE_SIZE + BADGE_MARGIN);
                     if (drawReactionMention) {
                         pollVotesMentionLeft -= dp(25);
@@ -2609,7 +2682,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else {
                 y = isTopic ? dp(33) : dp(36);
             }
-            if (!LocaleController.isRTL) {
+            if (!LocaleController.isRTLChatList) {
                 openButtonRect.set(getMeasuredWidth() - buttonWidth - dp(13), y, getMeasuredWidth() - dp(13), y + dp(28));
             } else {
                 openButtonRect.set(dp(13), y, dp(13) + buttonWidth, y + dp(28));
@@ -2668,7 +2741,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } catch (Exception e) {
                 FileLog.e(e);
             }
-            messageTop = dp(32 + 19);
+            messageTop = dp(52);
             int yoff = nameIsEllipsized && isTopic ? dp(20) : 0;
             for (int i = 0; i < thumbImage.length; ++i) {
                 thumbImage[i].setImageY(avatarTop + yoff + dp(40));
@@ -2747,7 +2820,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 messageStringFinal = messageString;
             }
 
-            Layout.Alignment align = isForum && LocaleController.isRTL ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
+            Layout.Alignment align = isForum && LocaleController.isRTLChatList ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
             if ((useForceThreeLines || SharedConfig.useThreeLinesLayout) && !hasTags()) {
                 if (thumbsCount > 0 && messageNameString != null) {
                     messageWidth += dp(5);
@@ -2756,7 +2829,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else {
                 if (thumbsCount > 0) {
                     messageWidth += dp((thumbsCount * (thumbSize + 2) - 2) + 5);
-                    if (LocaleController.isRTL && !isForumCell()) {
+                    if (LocaleController.isRTLChatList && !isForumCell()) {
                         messageLeft -= dp((thumbsCount * (thumbSize + 2) - 2) + 5);
                     }
                 }
@@ -2773,37 +2846,41 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         double widthpx;
         float left;
-        if (LocaleController.isRTL) {
+        if (LocaleController.isRTLChatList) {
             if (nameLayout != null && nameLayout.getLineCount() > 0) {
-                left = nameLayout.getLineLeft(0);
-                widthpx = Math.ceil(nameLayout.getLineWidth(0));
-                nameLeft += dp(12);
+                // The name paragraph is right-to-left here on purpose (Persian
+                // text, or the RLM prefix above), so the line hugs the layout's
+                // right edge. Anchor the block to the glyphs — accessories are
+                // placed from it — and cancel the offset when drawing.
                 if (drawBotVerified) {
+                    // Its 21dp reservation was taken off the layout width; move
+                    // the origin over so the line still ends on the column edge.
                     nameLeft += dp(21);
                 }
+                widthpx = Math.ceil(nameLayout.getLineWidth(0));
                 if (nameLayoutEllipsizeByGradient) {
                     widthpx = Math.min(nameWidth, widthpx);
                 }
+                final int lineOffset = Math.max(0, nameLayout.getWidth() - (int) widthpx);
+                nameLeft += lineOffset;
+                nameLayoutTranslateX -= lineOffset;
+                // Trailing marks sit against the text on its left, in the order
+                // Telegram uses: name, inline status, mute / verified / bot.
+                final int muteWidth = Theme.dialogs_muteDrawable.getIntrinsicWidth();
+                if (drawVerified) {
+                    nameMuteLeft = nameLeft - dp(6) - Theme.dialogs_verifiedDrawable.getIntrinsicWidth();
+                } else if (drawScam != 0) {
+                    nameMuteLeft = nameLeft - dp(6) - (drawScam == 1 ? Theme.dialogs_scamDrawable : Theme.dialogs_fakeDrawable).getIntrinsicWidth();
+                } else if (drawPremium && inlineEmojiStatusId == 0) {
+                    // Stand-in premium star: it needs the same slot the inline
+                    // status would have used.
+                    nameMuteLeft = nameLeft - dp(6) - dp(22);
+                } else if (!drawPremium) {
+                    nameMuteLeft = nameLeft - dp(6) - muteWidth;
+                }
                 if ((dialogMuted || drawUnmute || dialogMutedProgress > 0) && !drawVerified && drawScam == 0) {
                     if (drawPremium) {
-                        nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx - left) - dp(24));
-                        nameMutedIconLeft = nameMuteLeft - dp(6) - Theme.dialogs_muteDrawable.getIntrinsicWidth();
-                    } else {
-                        nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx) - dp(6) - Theme.dialogs_muteDrawable.getIntrinsicWidth());
-                    }
-                } else if (drawVerified) {
-                    nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx) - dp(6) - Theme.dialogs_verifiedDrawable.getIntrinsicWidth());
-                } else if (drawPremium) {
-                    nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx - left) - dp(24));
-                    nameMutedIconLeft = nameMuteLeft - dp(6) - Theme.dialogs_muteDrawable.getIntrinsicWidth();
-                } else if (drawScam != 0) {
-                    nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx) - dp(6) - (drawScam == 1 ? Theme.dialogs_scamDrawable : Theme.dialogs_fakeDrawable).getIntrinsicWidth());
-                } else {
-                    nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx) - dp(6) - Theme.dialogs_muteDrawable.getIntrinsicWidth());
-                }
-                if (left == 0) {
-                    if (widthpx < nameWidth) {
-                        nameLeft += (nameWidth - widthpx);
+                        nameMutedIconLeft = (inlineEmojiStatusId == 0 ? nameMuteLeft : nameLeft) - dp(6) - muteWidth;
                     }
                 }
             }
@@ -3109,7 +3186,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     public boolean isPointInsideAvatar(float x, float y) {
-        if (!LocaleController.isRTL) {
+        if (!LocaleController.isRTLChatList) {
             return x >= 0 && x < dp(60);
         } else {
             return x >= getMeasuredWidth() - dp(60) && x < getMeasuredWidth();
@@ -4474,7 +4551,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if ((!(useForceThreeLines || SharedConfig.useThreeLinesLayout) || isForumCell()) && hasTags()) {
                     y -= dp(9);
                 }
-                if (emojiStatus != null) {
+                if (inlineEmojiStatusId != 0) {
+                    // Drawn inline in the name layout, with the name's own
+                    // direction and font metrics; no separate view to place.
+                } else if (emojiStatus != null) {
                     emojiStatusView.setTranslationX(gtx + nameMuteLeft - dp(2));
                     emojiStatusView.setTranslationY(gty + y - dp(4));
                     if (rightFragmentOpenedProgress > 0) {
@@ -4504,7 +4584,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
 
             if (drawReorder || reorderIconProgress != 0) {
-                if (!LocaleController.isRTL) {
+                if (!LocaleController.isRTLChatList) {
                     final Paint reorderGradientPaint = getPaintReorderGradient();
                     reorderGradientPaint.setAlpha((int) (reorderIconProgress * 255));
                     canvas.save();
@@ -4782,7 +4862,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     Theme.dividerPaint.setAlpha((int) (alpha * (1f - rightFragmentOpenedProgress)));
                 }
                 float y = getMeasuredHeight() - 1 - rightFragmentOffset * rightFragmentOpenedProgress;
-                if (LocaleController.isRTL) {
+                if (LocaleController.isRTLChatList) {
                     canvas.drawLine(0, y, getMeasuredWidth() - left, y, Theme.dividerPaint);
                 } else {
                     canvas.drawLine(left, y, getMeasuredWidth(), y, Theme.dividerPaint);
@@ -5020,7 +5100,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
                 int top = (int) (avatarImage.getImageY2() - dp(9));
                 int left;
-                if (LocaleController.isRTL) {
+                if (LocaleController.isRTLChatList) {
                     left = (int) (storyParams.originalAvatarRect.left + dp(9));
                 } else {
                     left = (int) (storyParams.originalAvatarRect.right - dp(9));
@@ -5067,7 +5147,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if (isOnline || onlineProgress != 0) {
                     int top = (int) (storyParams.originalAvatarRect.bottom - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 6 : 8));
                     int left;
-                    if (LocaleController.isRTL) {
+                    if (LocaleController.isRTLChatList) {
                         left = (int) (storyParams.originalAvatarRect.left + dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 10 : 6));
                     } else {
                         left = (int) (storyParams.originalAvatarRect.right - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 10 : 6));
@@ -5101,7 +5181,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     float checkProgress = checkBox != null && checkBox.isChecked() ? 1.0f - checkBox.getProgress() : 1.0f;
                     int top = (int) (storyParams.originalAvatarRect.bottom - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 6 : 8));
                     int left;
-                    if (LocaleController.isRTL) {
+                    if (LocaleController.isRTLChatList) {
                         left = (int) (storyParams.originalAvatarRect.left + dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 10 : 6));
                     } else {
                         left = (int) (storyParams.originalAvatarRect.right - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 10 : 6));

@@ -348,7 +348,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private Dialog permissionsShowDialog;
     private ArrayList<String> permissionsItems = new ArrayList<>();
     private ArrayList<String> permissionsShowItems = new ArrayList<>();
-    private boolean checkPermissions = true;
+    // Login never asks for READ_PHONE_STATE / CALL_PHONE / READ_CALL_LOG /
+    // READ_PHONE_NUMBERS. Those permissions existed only to auto-fill the code
+    // from a flash call or the call log; that path costs a permission dialog on
+    // every fresh install and a call-log read on every login, and on low-end
+    // phones it is a visible stall. The user types the code.
+    private boolean checkPermissions = false;
     private boolean checkShowPermissions = true;
     private boolean newAccount;
     private boolean syncContacts = true;
@@ -1532,7 +1537,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
         if (needFloatingButton) {
             if (page == VIEW_PHONE_INPUT) {
-                checkPermissions = true;
                 checkShowPermissions = true;
             }
             currentDoneType = DONE_TYPE_ACTION;
@@ -3311,12 +3315,14 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             }
 
             TLRPC.TL_codeSettings settings = new TLRPC.TL_codeSettings();
-            settings.allow_flashcall = simcardAvailable && allowCall && allowCancelCall && allowReadCallLog;
-            settings.allow_missed_call = simcardAvailable && allowCall;
-            settings.allow_app_hash = settings.allow_firebase = PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
-            if (forceDisableSafetyNet || TextUtils.isEmpty(BuildVars.SAFETYNET_KEY)) {
-                settings.allow_firebase = false;
-            }
+            // No call-based, SMS-hash or Firebase-SMS autofill: all are
+            // server-side choices driven by these flags. false keeps delivery
+            // to a plain SMS the user reads and types, which is also what weak
+            // phones and non-GMS devices handle best.
+            settings.allow_flashcall = false;
+            settings.allow_missed_call = false;
+            settings.allow_firebase = false;
+            settings.allow_app_hash = false;
 
             ArrayList<TLRPC.TL_auth_authorization> loginTokens = AuthTokensHelper.getSavedLogInTokens();
             if (loginTokens != null) {
@@ -3352,13 +3358,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             if (settings.logout_tokens != null) {
                 settings.flags |= 64;
             }
-            SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
-            preferences.edit().remove("sms_hash_code").apply();
-            if (settings.allow_app_hash) {
-                preferences.edit().putString("sms_hash", BuildVars.getSmsHash()).apply();
-            } else {
-                preferences.edit().remove("sms_hash").apply();
-            }
+            // Drop the SMS-hash autofill state an older build may have left
+            // behind; otherwise a saved code would still be filled here even
+            // though this build never registers the retriever again.
+            ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                    .edit().remove("sms_hash").remove("sms_hash_code").apply();
             if (settings.allow_flashcall) {
                 try {
                     final Set<String> numbers = getUserPhoneNumbers();
@@ -3604,7 +3608,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         @Override
         public void onShow() {
             super.onShow();
-            fillNumber();
+            // No SIM-number prefill: it needed READ_PHONE_STATE /
+            // READ_PHONE_NUMBERS and a prompt ("AllowFillNumber") just to copy
+            // the operator's line number into the field. Users type the number.
             if (syncContactsBox != null) {
                 syncContactsBox.setChecked(syncContacts, false);
             }
@@ -4554,10 +4560,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             if (currentType == AUTH_TYPE_FRAGMENT_SMS) {
                 NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didReceiveSmsCode);
             } else if (currentType == AUTH_TYPE_SMS) {
-                AndroidUtilities.setWaitingForSms(true);
+                AndroidUtilities.setWaitingForSms(false);
                 NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didReceiveSmsCode);
             } else if (currentType == AUTH_TYPE_FLASH_CALL) {
-                AndroidUtilities.setWaitingForCall(true);
+                AndroidUtilities.setWaitingForCall(false);
                 NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didReceiveCall);
                 if (restore) {
                     AndroidUtilities.runOnUIThread(() -> {
@@ -4706,7 +4712,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 } else {
                     timeText.setVisibility(GONE);
                 }
-                String callLogNumber = restore ? AndroidUtilities.obtainLoginPhoneCall(pattern) : null;
+                // No call-log lookup: the code is typed, not read back from the
+                // dialer.
+                String callLogNumber = null;
                 if (callLogNumber != null) {
                     onNextPressed(callLogNumber);
                 } else if (catchedPhone != null) {
@@ -5007,10 +5015,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             if (currentType == AUTH_TYPE_FRAGMENT_SMS) {
                                 NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveSmsCode);
                             } else if (currentType == AUTH_TYPE_SMS) {
-                                AndroidUtilities.setWaitingForSms(true);
+                                AndroidUtilities.setWaitingForSms(false);
                                 NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveSmsCode);
                             } else if (currentType == AUTH_TYPE_FLASH_CALL) {
-                                AndroidUtilities.setWaitingForCall(true);
+                                AndroidUtilities.setWaitingForCall(false);
                                 NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveCall);
                             }
                             waitingForEvent = true;
@@ -5081,10 +5089,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             if (currentType == AUTH_TYPE_FRAGMENT_SMS) {
                                 NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveSmsCode);
                             } else if (currentType == AUTH_TYPE_SMS) {
-                                AndroidUtilities.setWaitingForSms(true);
+                                AndroidUtilities.setWaitingForSms(false);
                                 NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveSmsCode);
                             } else if (currentType == AUTH_TYPE_FLASH_CALL) {
-                                AndroidUtilities.setWaitingForCall(true);
+                                AndroidUtilities.setWaitingForCall(false);
                                 NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveCall);
                             }
                             waitingForEvent = true;
@@ -5178,10 +5186,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                                 if (currentType == AUTH_TYPE_FRAGMENT_SMS) {
                                     NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveSmsCode);
                                 } else if (currentType == AUTH_TYPE_SMS) {
-                                    AndroidUtilities.setWaitingForSms(true);
+                                    AndroidUtilities.setWaitingForSms(false);
                                     NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveSmsCode);
                                 } else if (currentType == AUTH_TYPE_FLASH_CALL) {
-                                    AndroidUtilities.setWaitingForCall(true);
+                                    AndroidUtilities.setWaitingForCall(false);
                                     NotificationCenter.getGlobalInstance().addObserver(LoginActivitySmsView.this, NotificationCenter.didReceiveCall);
                                     AndroidUtilities.runOnUIThread(() -> {
                                         CallReceiver.checkLastReceivedCall();
@@ -5377,23 +5385,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
         @Override
         public void didReceivedNotification(int id, int account, Object... args) {
+            // Login code is entered by hand. The SMS-retriever and call-log
+            // listeners are not started (see setWaitingForSms/Call below), and
+            // an incoming call posted by CallReceiver must not be allowed to
+            // submit the code either.
             if (!waitingForEvent || codeFieldContainer.codeField == null) {
                 return;
-            }
-            if (id == NotificationCenter.didReceiveSmsCode) {
-                codeFieldContainer.setText("" + args[0]);
-                onNextPressed(null);
-            } else if (id == NotificationCenter.didReceiveCall) {
-                String num = "" + args[0];
-                if (!AndroidUtilities.checkPhonePattern(pattern, num)) {
-                    return;
-                }
-                if (!pattern.equals("*")) {
-                    catchedPhone = num;
-                    AndroidUtilities.endIncomingCall();
-                }
-                onNextPressed(num);
-                CallReceiver.clearLastCall();
             }
         }
 

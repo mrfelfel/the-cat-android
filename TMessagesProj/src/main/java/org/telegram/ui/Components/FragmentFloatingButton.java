@@ -173,21 +173,33 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
     public static final int SIZE = 48;
 
     public static FrameLayout.LayoutParams createSubButtonLayoutParams() {
+        return createSubButtonLayoutParams(LocaleController.isRTL);
+    }
+
+    public static FrameLayout.LayoutParams createSubButtonLayoutParams(boolean rtl) {
         return LayoutHelper.createFrame(48, 48,
-                (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM,
+                (rtl ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM,
                 20, 0, 20, 14);
     }
 
     public static FrameLayout.LayoutParams createDefaultLayoutParams() {
+        return createDefaultLayoutParams(LocaleController.isRTL);
+    }
+
+    public static FrameLayout.LayoutParams createDefaultLayoutParams(boolean rtl) {
         return LayoutHelper.createFrame(48, 48,
-                (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM,
+                (rtl ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM,
                 20, 0, 20, 14);
     }
 
 
     public static FrameLayout.LayoutParams createDefaultLayoutParamsBig() {
+        return createDefaultLayoutParamsBig(LocaleController.isRTL);
+    }
+
+    public static FrameLayout.LayoutParams createDefaultLayoutParamsBig(boolean rtl) {
         return LayoutHelper.createFrame(56, 56,
-                (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM,
+                (rtl ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM,
                 20 /*24*/, 0, 20 /*24*/, 14 /*16*/);
     }
 
