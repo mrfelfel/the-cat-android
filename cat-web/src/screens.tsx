@@ -385,11 +385,13 @@ export function Home(ctx: Ctx) {
         <Card className="wl" style={{ cursor: 'pointer', marginTop: 10 }} onClick={() => navigate('wallet')}>
           <LottieIcon name="wallet" size={34} />
           <div className="tx">
+            {/* One number, one label. The pair of full amounts plus the ≈
+                conversion rendered at the title size and overflowed the card
+                on a phone, which is the "کیف پول انقدر بزرگه" report. */}
             <div className="tt" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <LottieIcon name="tomo" size={16} />{tomo(walletBalance)} تومو
-              <small className="sb" style={{ marginInlineStart: 6 }}>≈ {tomanOf(walletBalance)} تومان</small>
+              <LottieIcon name="tomo" size={16} />{tomo(walletBalance)}
             </div>
-            <div className="sb">{held ? tomo(held) + ' تومو در گرو' : 'کیف پول تومو'}</div>
+            <div className="sb">{held ? tomo(held) + ' در گرو' : 'کیف پول تومو'}</div>
           </div>
           <Icon name="chev" size={18} />
         </Card>
@@ -2145,6 +2147,9 @@ export function Listing(ctx: Ctx & { id: number }) {
   const config = useConfig();
   const on = featureOn(config, 'market', true);
   const { toast, navigate, id } = ctx;
+  // Read from cache only: the sheet must not fire a fresh read mid-trade, and
+  // the balance shown is what the confirm step is about to spend from.
+  const walletBalance = readCache('wallet')?.balance ?? state.walletBalance ?? 0;
   const [l, setL] = useState<any>(() => readCache('listing:' + id));
   const [err, setErr] = useState<any>(null);
   const [bid, setBid] = useState('');
@@ -2407,14 +2412,17 @@ export function Listing(ctx: Ctx & { id: number }) {
         open={!!approve}
         title={approve?.kind === 'buy' ? 'تأیید خرید' : 'تأیید پیشنهاد'}
         intro={approve?.kind === 'buy'
-          ? 'با تأیید، مبلغ از کیف پول شما کسر و دارایی به کیف پول شما منتقل می‌شود.'
-          : 'مبلغ پیشنهاد تا پایان حراج در کیف پول شما قفل می‌شود و اگر پیشنهادتان بالاترین نباشد آزاد می‌گردد.'}
+          ? 'مبلغ از کیف پول تومو کسر می‌شود و دارایی همین حالا به کیف پول شما می‌آید؛ بعد از آن می‌توانید وصل یا آگهی کنید.'
+          : 'مبلغ تا پایان حراج در کیف پول شما قفل می‌ماند. اگر پیشنهادتان اول نشود یا حراج بدون تسویه تمام شود، خودکار آزاد می‌گردد.'}
         rows={approve ? [
           { label: 'دارایی', value: '@' + l.handle },
-          { label: approve.kind === 'buy' ? 'قیمت' : 'مبلغ پیشنهاد', value: tomo(approve.kind === 'buy' ? l.price : (approve.amount || 0)) + ' تومو' },
+          { label: approve.kind === 'buy' ? 'مبلغ پرداخت' : 'مبلغ پیشنهاد', value: tomo(approve.kind === 'buy' ? l.price : (approve.amount || 0)) + ' تومو' },
+          { label: 'کیف پول شما', value: tomo(walletBalance) + ' تومو' },
         ] : []}
         fee={null}
-        warning="این عملیات برگشت‌ناپذیر است و با امضای شما روی زنجیره ثبت می‌شود."
+        warning={approve?.kind === 'buy'
+          ? 'پس از تأیید، این دارایی در «دارایی‌های من» است. فروش آن یک آگهی جداست.'
+          : 'پیشنهاد یک تعهد است؛ مبلغ تا تسویه یا آزادشدن رزرو می‌ماند.'}
         busy={busy}
         onClose={() => setApprove(null)}
         onConfirm={() => {
@@ -2487,22 +2495,23 @@ export function Listing(ctx: Ctx & { id: number }) {
                 این آگهی پیشنهاد باز دارد؛ برای ویرایش، اول پیشنهادها را پس بگیرید یا با بالاترین پیشنهاد تسویه کنید.
               </div>
             )}
-            <Field label="قیمت (تومو)" hint="هر ۱ تومو = ۱ تومان؛ روی آگهی فعال، همین آگهی ویرایش می‌شود">
-              <input className="in" placeholder="مثلاً ۱۰۰۰" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} inputMode="decimal" disabled={active && l.bidCount > 0} />
+            <Field label="قیمت پایه (تومو)" hint="کف بازار ۲۵۰٬۰۰۰ تومو است؛ پیشنهادها از همین عدد بالا می‌روند">
+              <input className="in" placeholder={fa(250000)} value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} inputMode="decimal" disabled={active && l.bidCount > 0} />
               {sellPrice ? <div className="hint">≈ {tomanOf(Math.round(parseNum(sellPrice) * 1e9))} تومان</div> : null}
             </Field>
-            <Field label="نوع فروش" hint="حراج فقط با تاریخ پایان معتبر است">
-              <div className="seg glass" style={{ ['--n' as any]: 2, ['--i' as any]: saleMode }}>
+            {/* Username listings are auctions only: the server forces
+                sale_mode=auction and refuses a zero deadline. Offering "قیمت
+                ثابت" here sent saleMode 0 with endsAt 0 and produced a bare
+                INPUT_REQUEST_INVALID the seller could not act on. */}
+            <Field label="نوع فروش" hint="هر آگهی نام، حراج است؛ قیمت را برندهٔ بالاترین پیشنهاد می‌پردازد">
+              <div className="seg glass" style={{ ['--n' as any]: 1, ['--i' as any]: 0 }}>
                 <i />
-                <b className={saleMode === 0 ? 'on' : ''} onClick={() => setSaleMode(0)}>قیمت ثابت</b>
-                <b className={saleMode === 1 ? 'on' : ''} onClick={() => setSaleMode(1)}>حراج</b>
+                <b className="on">حراج</b>
               </div>
             </Field>
-            {saleMode === 1 && (
-              <Field label="مدت حراج" hint="بر حسب روز؛ بین ۱ تا ۳۰ روز">
-                <input className="in" placeholder="۳" value={days} onChange={(e) => setDays(Math.round(parseNum(e.target.value)) || 1)} inputMode="numeric" />
-              </Field>
-            )}
+            <Field label="مدت حراج" hint="بر حسب روز؛ بین ۱ تا ۳۰ روز">
+              <input className="in" placeholder="۳" value={days} onChange={(e) => setDays(Math.round(parseNum(e.target.value)) || 1)} inputMode="numeric" />
+            </Field>
             <button
               className="b p" style={{ width: '100%' }} disabled={busy || (active && l.bidCount > 0)}
               onClick={() => {
@@ -2511,12 +2520,14 @@ export function Listing(ctx: Ctx & { id: number }) {
                 // 9e18 is past 2^53, so this guard itself could be rounded.
                 if (!Number.isSafeInteger(Math.round(value * 1e9))) { toast('قیمت بیش از حد بزرگ است'); return; }
                 const d = Math.round(Number(days) || 0);
-                if (saleMode === 1 && (d < 1 || d > 30)) { toast('مدت حراج باید بین ۱ تا ۳۰ روز باشد'); return; }
+                if (d < 1 || d > 30) { toast('مدت حراج باید بین ۱ تا ۳۰ روز باشد'); return; }
+                // The server accepts auctions only and refuses a zero deadline,
+                // so both fields are always sent; saleMode is no longer a choice.
                 act('sell', {
                   id: l.id,
                   price: Math.round(value * 1e9),
-                  saleMode,
-                  endsAt: saleMode === 1 ? Math.floor(Date.now() / 1000) + d * 86400 : 0,
+                  saleMode: 1,
+                  endsAt: Math.floor(Date.now() / 1000) + d * 86400,
                 }, active ? 'آگهی به‌روز شد' : 'آگهی ثبت شد');
               }}
             >
