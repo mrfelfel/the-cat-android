@@ -10063,4 +10063,13 @@ public class RichMessageLayout {
             public CharSequence getText() { return inner.getText(); }
         }
     }
+
+    public static class QuoteRootSpan {
+        public final TL_iv.RichText text;
+        public final int flags;
+        public QuoteRootSpan(TL_iv.RichText text, int flags) {
+            this.text = text;
+            this.flags = flags;
+        }
+    }
 }

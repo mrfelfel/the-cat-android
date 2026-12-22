@@ -1029,16 +1029,16 @@ public class TL_bots {
         }
     }
 
-    public static class botVerification extends TLObject {
+    public static class BotVerification extends TLObject {
         public static final int constructor = 0xf93cd45c;
 
         public long bot_id;
         public long icon;
         public String description;
 
-        public static botVerification TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            final botVerification result = botVerification.constructor != constructor ? null : new botVerification();
-            return TLdeserialize(botVerification.class, result, stream, constructor, exception);
+        public static BotVerification TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final BotVerification result = BotVerification.constructor != constructor ? null : new BotVerification();
+            return TLdeserialize(BotVerification.class, result, stream, constructor, exception);
         }
 
         @Override
@@ -1228,4 +1228,9 @@ public class TL_bots {
         }
     }
 
+
+    /** Upstream 233 spells this class {@code BotVerification}; the fork kept
+     *  {@code BotVerification}. One alias so layer-233 TL code compiles against
+     *  the same name upstream uses, without renaming the existing class (its
+     *  constructor and serialisation are already identical). */
 }

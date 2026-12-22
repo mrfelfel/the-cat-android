@@ -210,4 +210,45 @@ public class Vector<T extends TLObject> extends TLObject {
 
         return result;
     }
+
+    /*
+     * The Cat server omits the 0x1cb5c415 header on method-level vectors, so the
+     * next int is the count instead. These readers accept both forms instead of
+     * failing the whole response.
+     */
+    private static int tolerantSize(InputSerializedData stream, int first, int remaining, boolean exception) {
+        final int size = first == Vector.constructor ? stream.readInt32(exception) : first;
+        if (!validateSize(size, 1, remaining)) {
+            TLParseException.doThrowOrLog(stream, "VectorWrongSize", first, exception);
+            return -1;
+        }
+        return size;
+    }
+
+    public static ArrayList<java.lang.Long> deserializeLongTolerant(InputSerializedData stream, boolean exception) {
+        final int size = tolerantSize(stream, stream.readInt32(exception), stream.remaining(), exception);
+        if (size < 0) return new ArrayList<>();
+        final ArrayList<java.lang.Long> result = new ArrayList<>(size);
+        for (int i = 0; i < size; ++i) result.add(stream.readInt64(exception));
+        return result;
+    }
+
+    public static ArrayList<java.lang.String> deserializeStringTolerant(InputSerializedData stream, boolean exception) {
+        final int size = tolerantSize(stream, stream.readInt32(exception), stream.remaining(), exception);
+        if (size < 0) return new ArrayList<>();
+        final ArrayList<java.lang.String> result = new ArrayList<>(size);
+        for (int i = 0; i < size; ++i) result.add(stream.readString(exception));
+        return result;
+    }
+
+    public static <T extends TLObject> ArrayList<T> deserializeTolerant(InputSerializedData stream, TLDeserializer<T> deserializer, boolean exception) {
+        final int size = tolerantSize(stream, stream.readInt32(exception), stream.remaining(), exception);
+        if (size < 0) return new ArrayList<>();
+        final ArrayList<T> result = new ArrayList<>(size);
+        for (int i = 0; i < size; ++i) {
+            T o = deserializer.deserialize(stream, stream.readInt32(exception), exception);
+            if (o != null) result.add(o);
+        }
+        return result;
+    }
 }

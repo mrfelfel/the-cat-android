@@ -73,6 +73,8 @@ public class TL_cat {
     public static final int CONSTRUCTOR_takebackQuote      = 0xCB010065;
     public static final int CONSTRUCTOR_getTakebackQuote   = 0xCB010066;
     public static final int CONSTRUCTOR_takebackUsername   = 0xCB010067;
+    public static final int CONSTRUCTOR_tomoFeeQuote       = 0xCB010073;
+    public static final int CONSTRUCTOR_getTomoFeeQuote    = 0xCB010074;
     public static final int CONSTRUCTOR_getInvite          = 0xCB010083;
     public static final int CONSTRUCTOR_invite             = 0xCB010082;
     public static final int CONSTRUCTOR_applyInviteCode    = 0xCB010085;
@@ -688,6 +690,82 @@ public class TL_cat {
         }
     }
 
+    /** What one body would cost before it is signed; fee is exact, not an estimate. */
+    public static class TL_tomoFeeQuote extends TLObject {
+        public static final int constructor = CONSTRUCTOR_tomoFeeQuote;
+        public int flags;
+        public String kind;
+        public int bytes;
+        public long fee;
+        public String fee_payer;
+        public long schedule;
+        public int units_bytes;
+        public int units_sigs;
+        public int units_creates;
+        public boolean active;
+
+        public static TL_tomoFeeQuote TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_tomoFeeQuote result = TL_tomoFeeQuote.constructor != constructor ? null : new TL_tomoFeeQuote();
+            return TLdeserialize(TL_tomoFeeQuote.class, result, stream, constructor, exception);
+        }
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            flags = stream.readInt32(exception);
+            kind = stream.readString(exception);
+            bytes = stream.readInt32(exception);
+            fee = stream.readInt64(exception);
+            fee_payer = stream.readString(exception);
+            schedule = stream.readInt64(exception);
+            units_bytes = stream.readInt32(exception);
+            units_sigs = stream.readInt32(exception);
+            units_creates = stream.readInt32(exception);
+            active = hasFlag(flags, FLAG_0);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt32(flags);
+            stream.writeString(kind);
+            stream.writeInt32(bytes);
+            stream.writeInt64(fee);
+            stream.writeString(fee_payer);
+            stream.writeInt64(schedule);
+            stream.writeInt32(units_bytes);
+            stream.writeInt32(units_sigs);
+            stream.writeInt32(units_creates);
+        }
+    }
+
+    public static class TL_cat_getTomoFeeQuote extends TLMethod<TL_tomoFeeQuote> {
+        public static final int constructor = CONSTRUCTOR_getTomoFeeQuote;
+        public int flags;
+        public String kind;
+        public int bytes;
+        public String to;
+        public long amount;
+        public String comment;
+
+        public TL_tomoFeeQuote deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_tomoFeeQuote.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt32(flags);
+            stream.writeString(kind);
+            stream.writeInt32(bytes);
+            if ((flags & 1) != 0) {
+                stream.writeString(to);
+            }
+            if ((flags & 2) != 0) {
+                stream.writeInt64(amount);
+            }
+            if ((flags & 4) != 0) {
+                stream.writeString(comment);
+            }
+        }
+    }
+
     public static class TL_cat_getTakebackQuote extends TLMethod<TL_takebackQuote> {
         public static final int constructor = CONSTRUCTOR_getTakebackQuote;
 
@@ -730,11 +808,12 @@ public class TL_cat {
 
     /* ── invite ─────────────────────────────────────────────────────── */
 
-    /** One inviter milestone: {@code count} active invites grant {@code points}. */
+    /** One inviter milestone: {@code count} active invites grant {@code amount} of {@code currency}. */
     public static class TL_inviteMilestone extends TLObject {
         public static final int constructor = CONSTRUCTOR_inviteMilestone;
         public int count;
-        public int points;
+        public String currency;
+        public long amount;
 
         public static TL_inviteMilestone TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
             final TL_inviteMilestone result = TL_inviteMilestone.constructor != constructor ? null : new TL_inviteMilestone();
@@ -743,13 +822,15 @@ public class TL_cat {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             count = stream.readInt32(exception);
-            points = stream.readInt32(exception);
+            currency = stream.readString(exception);
+            amount = stream.readInt64(exception);
         }
 
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
             stream.writeInt32(count);
-            stream.writeInt32(points);
+            stream.writeString(currency);
+            stream.writeInt64(amount);
         }
     }
 
