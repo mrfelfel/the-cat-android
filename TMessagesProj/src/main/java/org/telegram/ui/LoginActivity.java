@@ -1564,7 +1564,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
             newView.setParams(params, false);
             setParentActivityTitle(newView.getHeaderName());
-            newView.onShow();
             newView.setX(back ? -AndroidUtilities.displaySize.x : AndroidUtilities.displaySize.x);
             newView.setVisibility(View.VISIBLE);
 
@@ -1588,6 +1587,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             pagesAnimation.start();
 
             setCustomKeyboardVisible(newView.hasCustomKeyboard(), true);
+            // After the keyboard state, not before: onShow focuses a field, and
+            // a focus request while the custom keyboard is still being switched
+            // in leaves the field focused with no keyboard behind it.
+            newView.onShow();
         } else {
             backButtonView.setVisibility(views[page].needBackButton() || newAccount ? View.VISIBLE : View.GONE);
             views[currentViewNum].setVisibility(View.GONE);
@@ -3060,7 +3063,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     }
                 }
                 if (countryWithCode != null) {
+                    // The Cat: applying a default country has to leave the same
+                    // state picking it from the list does, or the phone field has
+                    // no country to format and validate against -- the number the
+                    // user types then fails the next-press check, and the only way
+                    // out is to tap the code field first.
+                    ignoreOnTextChange = true;
                     codeField.setText(countryWithCode.code);
+                    ignoreOnTextChange = false;
+                    setCountryHint(countryWithCode.code, countryWithCode);
+                    currentCountry = countryWithCode;
                     countryState = COUNTRY_STATE_NOT_SET_OR_VALID;
                     return true;
                 }
