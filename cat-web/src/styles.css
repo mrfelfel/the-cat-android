@@ -315,6 +315,24 @@ svg.i{stroke-width:1.8}
 /* Native sheet dismissal must also stop page scrolling underneath. */
 #ov{overscroll-behavior:contain}
 
+/* ── the boot floor ──────────────────────────────────────────────────────
+   A radial gradient painted on a fixed, full-screen element (#bg) is
+   re-rasterised whenever the compositor cannot keep it as one layer, which on
+   a 2GB device is a full-screen shader per frame during a scroll. A flat
+   colour is the same near-black picture at a fraction of the cost, so below
+   `full` the gradient is replaced. `will-change:transform` on every sheet also
+   promoted a screen-sized layer for a panel that is usually closed. */
+html[data-perf=lite] #bg,
+html[data-perf=mid] #bg{background:var(--bg)!important}
+html[data-perf=lite] #sheet,
+html[data-perf=lite] .sheet{will-change:auto}
+/* A long list under `contain: layout paint` still lays out every child every
+   frame it enters the viewport; skipping the off-screen ones is the largest
+   single win on a weak phone's scroll. */
+html[data-perf=lite] .row,
+html[data-perf=lite] .sg,
+html[data-perf=lite] .card{content-visibility:auto;contain-intrinsic-size:auto 92px}
+
 /* ── status bits: unread badge, offline strip, empty actions ─────────── */
 .bell{position:relative}
 .bdot{position:absolute;top:2px;inset-inline-end:2px;min-width:17px;height:17px;padding:0 4px;border-radius:99px;
@@ -358,3 +376,21 @@ html[data-perf=mid] .shimmer{animation-duration:2.2s}
   font-size:15.5px;font-weight:600;background:var(--ac);color:var(--tg-accent-text,#fff);
   box-shadow:0 10px 26px -8px var(--ac);transition:transform .25s var(--e)}
 .fab:active{transform:scale(.95)}
+
+/* ── a write in flight ─────────────────────────────────────────────────
+   The strip under the header. It is the page's answer to "did my tap land?",
+   so it sits where the eye already is and never covers a control: a chain
+   action takes seconds and the sheet that started it is already gone. */
+.busybar{position:sticky;top:calc(44px + var(--sat));z-index:9;display:flex;align-items:center;gap:9px;
+  margin:0 -16px 8px;padding:9px 16px;font-size:12.5px;font-weight:500;
+  background:color-mix(in srgb,var(--ac) 14%,var(--bg));color:var(--fg);overflow:hidden}
+.busybar i{width:13px;height:13px;flex:none;border-radius:50%;
+  border:2px solid color-mix(in srgb,var(--ac) 45%,transparent);border-top-color:var(--ac);
+  animation:busyspin .8s linear infinite}
+.busybar b{margin-inline-start:auto;min-width:20px;height:20px;padding:0 6px;border-radius:99px;
+  display:grid;place-items:center;font-size:11px;font-weight:700;
+  background:var(--ac);color:var(--tg-accent-text,#fff)}
+@keyframes busyspin{to{transform:rotate(1turn)}}
+/* The user's own bid row reads as theirs at a glance, not only by the ★. */
+.row.mine{background:color-mix(in srgb,var(--ac) 10%,transparent)}
+html[data-perf=lite] .busybar i{animation-duration:1.4s}

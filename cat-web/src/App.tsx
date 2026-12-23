@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getSession, rpc, isNative, emitMarketUpdate, emitReconnect, onConnection, setTabsVisible } from './bridge';
 import { account, config as configStore, auth, useAccount, useAuth, useConfig } from './store';
 import { featureOn, purchaseLocked } from './access';
@@ -8,6 +8,9 @@ import { fa } from './data';
 import Icon from './Icon';
 import LottieIcon from './LottieIcon';
 import { absorbPerfHint } from './perf';
+import { setMyHandle } from './trade';
+import { subscribeProgress, progressSnapshot, clearFailure } from './progress';
+import { BusyBar } from './ui';
 import {
  Home, Market, Assets, Wallet, Board, Profile, Invite, Games, Services, Ads, Premium, Listing, Activity,
 } from './screens';
@@ -143,8 +146,20 @@ export default function App() {
    document.documentElement.dataset.t =
     matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
+  // A session read that never settles is a page stuck on its boot skeleton,
+  // which is the "spins and nothing comes" report. Inside the app the answer
+  // is a synchronous bridge call, so this covers the one case that can hang:
+  // outside the app, a fetch to a server that is not answering.
+  let gaveUp = false;
+  const giveUp = window.setTimeout(() => {
+   if (!auth.get().ready) {
+    gaveUp = true;
+    auth.set({ ready: true, authed: false, error: null });
+   }
+  }, 12000);
   getSession()
    .then((s) => {
+    if (gaveUp) return;
     // A native push may have landed while this read was in flight; the push
     // is fresher, so it wins over the session snapshot.
     const state = { ...(s.state || {}), ...account.get(), ...(pendingState || {}) };
@@ -155,8 +170,14 @@ export default function App() {
     configStore.set(cfg || null);
     auth.set({ ready: true, authed: true, error: null });
    })
-   .catch((e) => auth.set({ ready: true, authed: false, error: String(e?.message || e) }));
-  return () => removeEventListener('hashchange', onHash);
+   .catch((e) => {
+    if (gaveUp) return;
+    auth.set({ ready: true, authed: false, error: String(e?.message || e) });
+   });
+  return () => {
+   window.clearTimeout(giveUp);
+   removeEventListener('hashchange', onHash);
+  };
  }, []);
 
  useEffect(() => {
@@ -231,16 +252,34 @@ export default function App() {
  }, [a.authed, walletOn]);
 
  // The native shell keeps its own placeholder until the page has something
- // real to show; signal it after the session resolves and the first frame is
- // painted, so the user never sees the WebView's boot/blank state.
+ // real to show. It fires once the session resolves — authed or not: a page
+ // that gave up on the session still has its own screen to paint, and leaving
+ // the shell waiting is the spinner-with-no-content state.
  useEffect(() => {
-  if (!isNative() || !a.ready || !a.authed) return;
+  if (!isNative() || !a.ready) return;
   const id = requestAnimationFrame(() => {
    const w: any = window;
    if (w.CatNative && typeof w.CatNative.ready === 'function') w.CatNative.ready();
   });
   return () => cancelAnimationFrame(id);
- }, [a.ready, a.authed]);
+ }, [a.ready]);
+
+ // A bid draws its own optimistic row, and that row needs the account's
+ // handle to know it is the user's.
+ useEffect(() => {
+  if (a.authed) setMyHandle(String(account.get().username || ''));
+ }, [a.authed]);
+
+ // A write that failed after the screen that started it navigated away has
+ // nobody left to toast it; the strip's own failure slot reports it instead.
+ const progress = useSyncExternalStore(subscribeProgress, progressSnapshot, progressSnapshot);
+ useEffect(() => {
+  if (progress.failure && !progress.count) {
+   const code = progress.failure.code;
+   showToast?.(errorText(code ? { code, message: progress.failure.message } : progress.failure.message));
+   clearFailure();
+  }
+ }, [progress.failure, progress.count]);
 
  const navigate = useCallback((r: string) => { location.hash = r; setNav(parseHash()); }, []);
 
@@ -329,6 +368,7 @@ export default function App() {
     </div>
    </header>
    {!online && <div className="offline">اینترنت قطع است؛ بعضی بخشها در دسترس نیستند</div>}
+   <BusyBar label={progress.label} count={progress.count} elapsed={progress.elapsed} />
    <main id="app" key={route + '/' + arg}>{screen}</main>
    <div id="toast" className={(toastMsg ? 's' : '') + (route === 'home' ? ' above' : '')}>{toastMsg}</div>
   </div>

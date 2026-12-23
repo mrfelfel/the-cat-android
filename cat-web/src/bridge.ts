@@ -22,8 +22,8 @@ export type SessionState = {
   level?: number;
   photo?: string;
   walletAddress?: string;
-  walletBalance?: number;
-  walletHeld?: number;
+  walletBalance?: number | string;
+  walletHeld?: number | string;
 };
 
 export type Session = {
@@ -111,6 +111,17 @@ if (typeof window !== 'undefined' && window.CatNative) {
   window.CatResult = (id, ok, json) => settle(id, ok, json);
 }
 
+/**
+ * Call arguments as JSON.
+ *
+ * Amounts travel as BigInt: `JSON.stringify` throws on one, so they go out as
+ * a decimal string, which is also the only form that keeps a nanoton count past
+ * 2^53 exact all the way to the server.
+ */
+function jsonArgs(args: any): string {
+  return JSON.stringify(args || {}, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+}
+
 function requestNative<T>(method: string, args: any, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = ++seq;
@@ -120,7 +131,7 @@ function requestNative<T>(method: string, args: any, timeoutMs: number): Promise
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     try {
-      window.CatNative!.catCall(id, method, JSON.stringify(args || {}));
+      window.CatNative!.catCall(id, method, jsonArgs(args));
     } catch (e) {
       pending.delete(id);
       clearTimeout(timer);
@@ -172,7 +183,7 @@ function requestWs<T>(method: string, args: any, timeoutMs: number): Promise<T> 
       reject({ code: 'TIMEOUT', message: 'پاسخی از سرور نیامد' });
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
-    const raw = JSON.stringify({ id, method, args: JSON.stringify(args || {}) });
+    const raw = JSON.stringify({ id, method, args: jsonArgs(args) });
     const socket = connect();
     if (socket.readyState === 1) socket.send(raw);
     else queue.push(raw);
@@ -202,8 +213,10 @@ export async function getSession(): Promise<Session> {
       state: {
         ...rawState,
         starsBalance: Number(rawState.balance || 0),
-        walletBalance: Number(rawState.walletBalance || 0),
-        walletHeld: Number(rawState.walletHeld || rawState.held || 0),
+        // Kept as the server sent them: nanoton counts are past 2^53, and a
+        // Number() here silently rounded the balance the page then printed.
+        walletBalance: rawState.walletBalance ?? 0,
+        walletHeld: rawState.walletHeld ?? rawState.held ?? 0,
       },
     };
   }

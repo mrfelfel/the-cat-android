@@ -121,6 +121,49 @@ export function nanoToTomo(v: unknown): bigint {
  return n / 1000000000n;
 }
 
+/**
+ * Order two nanoton amounts.
+ *
+ * Bid amounts are nanoton counts and every realistic one is past 2^53, where
+ * `Number()` stops being exact: `Number("931882246082529252")` and
+ * `Number("931882246082529251")` are the same double. Sorting the offer list
+ * with `Number(b.amount) - Number(a.amount)` therefore left equal-looking
+ * entries in whatever order the server sent, which is why the bidder list did
+ * not match the price it was supposedly ranked by.
+ */
+export function cmpAmount(a: unknown, b: unknown): number {
+ const x = nanoOf(a);
+ const y = nanoOf(b);
+ return x === y ? 0 : x < y ? -1 : 1;
+}
+
+/** Whether an amount is non-zero, exactly: the `x > 0` guard without Number(). */
+export function positive(v: unknown): boolean {
+  return nanoOf(v) > 0n;
+}
+
+/**
+ * Whole Tomo typed by the user → nanoton count, exact.
+ *
+ * `Math.round(tomo * 1e9)` in a double loses a nanoton or more once the
+ * product passes 2^53, and the value that ends up on the wire is the one the
+ * server escrows — so a bid could differ from the number on the sheet.
+ * Fractional Tomo is accepted (up to three decimals, which is one nanoton).
+ */
+export function tomoToNano(tomoAmount: number | string): bigint {
+ const s = String(tomoAmount ?? '').trim().replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+ if (!/^\d+(\.\d+)?$/.test(s)) return 0n;
+ const [whole, frac = ''] = s.split('.');
+ const fraction = (frac + '000000000').slice(0, 9);
+ return BigInt(whole) * 1000000000n + BigInt(fraction);
+}
+
+/** A nanoton count in whole Tomo, as the decimal string an input shows. */
+export function nanoToTomoString(v: unknown): string {
+ const n = nanoOf(v);
+ return n === 0n ? '' : String(n / 1000000000n);
+}
+
 export function toman(n: number | string | bigint): string {
  // Amounts in Toman can themselves exceed 2^53 once they are nanoton-derived,
  // so format the exact integer and only group the digits.

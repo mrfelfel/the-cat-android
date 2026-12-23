@@ -34,10 +34,19 @@ function compute(hint: PerfHint | null): Tier {
   // deviceMemory is reported in GB by Chromium; absent on most WebViews.
   const memGb = (navigator as any).deviceMemory || 0;
   if (hint?.lowRam) return 'lite';
-  if (hint?.memMb && hint.memMb <= 192) return 'lite';
+  // memMb is Android's own memory class: the Java heap this app was given,
+  // which is a better proxy for "what the renderer can actually hold" than
+  // the device's installed RAM. 192 or less is a budget phone; 256 is a
+  // mid-range one that still cannot afford full-screen blur.
+  if (hint?.memMb) {
+    if (hint.memMb <= 192) return 'lite';
+    if (hint.memMb <= 256) return 'mid';
+  }
   if (cores && cores <= 4) return 'lite';
   if (memGb && memGb <= 2) return 'lite';
   if (cores && cores <= 6) return 'mid';
+  // Eight cores and 3 GB is the common Iranian Android: enough to scroll, not
+  // enough for a blur pass under every card. It used to land on `full`.
   if (memGb && memGb <= 3) return 'mid';
   if (chromeMajor() && chromeMajor() < 100) return 'mid';
   return 'full';

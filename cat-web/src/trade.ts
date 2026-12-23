@@ -11,8 +11,10 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import { readCache, writeCache } from './cache';
+import { readCache, writeCache, dropCache } from './cache';
 import { rpc, onMarketUpdate, onReconnect } from './bridge';
+import { nanoOf, cmpAmount, positive } from './data';
+import { tracked } from './progress';
 
 /** The username floor, in whole Tomo. The server enforces its own number and
  *  answers CAT_MARKET_PRICE_BELOW_FLOOR when the two disagree; the client never
@@ -113,19 +115,20 @@ export function setMarketQuery(p: Partial<Pick<MarketState, 'q' | 'kind' | 'sort
 
 /* ── auction sort helpers ───────────────────────────────────────────── */
 
-/** Price a row actually trades at: the top bid on an auction, the ask otherwise. */
-export function listingPrice(l: any): number {
-  const n = l && l.saleMode === 1 ? Number(l.topBid || 0) : 0;
-  return n > 0 ? n : Number(l?.price || 0);
+/** Price a row actually trades at: the top bid on an auction, the ask otherwise.
+ *  Returned as the server sent it (a decimal string, exact past 2^53) — a
+ *  Number here would make two prices one nanoton apart compare equal. */
+export function listingPrice(l: any): number | string {
+  const bid = l && l.saleMode === 1 ? (l.topBid || 0) : 0;
+  return positive(bid) ? bid : (l?.price || 0);
 }
 
 /** Sort by price on the client too, so a server that ignores `sort` still
  *  answers in the order the user picked. */
 export function sortByPrice(items: any[], desc: boolean): any[] {
   return items.slice().sort((a, b) => {
-    const av = listingPrice(a);
-    const bv = listingPrice(b);
-    if (av !== bv) return desc ? bv - av : av - bv;
+    const c = cmpAmount(listingPrice(b), listingPrice(a));
+    if (c !== 0) return desc ? c : -c;
     return String(a.handle || '').localeCompare(String(b.handle || ''), 'fa');
   });
 }
@@ -184,6 +187,7 @@ function listingFromRow(row: any): any {
 function seedFromRow(id: number, row: any) {
   const seed = listingFromRow(row);
   if (!seed) return;
+  seed.offers = sortOffers(seed.offers);
   const cur = getListing(id);
   if (cur && cur.state === 0 && seed.state === 4) return;   // detail is fresher
   listings.set(id, { ...(cur || {}), ...seed });
@@ -198,6 +202,16 @@ export const useListingStatus = (id: number) =>
   useSyncExternalStore(subscribe, () => getListingStatus(id), () => getListingStatus(id));
 
 const listingReq = new Map<number, number>();
+
+/** Listings with a screen open on them, and listings with a write in flight.
+ *  Declared here because both are read by the loaders below. */
+const openListings = new Set<number>();
+const writing = new Set<number>();
+
+export function holdListing(id: number) {
+  openListings.add(id);
+  return () => { openListings.delete(id); };
+}
 
 /** Is this asset listed, according to the caller's own inventory?
  *
@@ -241,6 +255,10 @@ function reconcile(id: number, detail: any): any {
 
 export async function loadListing(id: number, force = false) {
   if (!id) return;
+  // A read that lands mid-write would replace the optimistic row with the
+  // answer the server had before the write — the bid vanishes from the list
+  // while it is being placed. The write's own follow-up refreshes afterwards.
+  if (writing.has(id)) return;
   const st = getListingStatus(id);
   if (!force && st.at && Date.now() - st.at < FRESH_MS) return;
   const req = (listingReq.get(id) || 0) + 1;
@@ -256,7 +274,7 @@ export async function loadListing(id: number, force = false) {
     await loadInventory();
     const r = await rpc<any>('marketListing', { id });
     if (listingReq.get(id) !== req) return;
-    putListing(id, reconcile(id, r));
+    putListing(id, sortListing(reconcile(id, r)));
     listingStatus.set(id, { loading: false, error: null, at: Date.now() });
     emit();
   } catch (e) {
@@ -391,12 +409,153 @@ export async function detachName(username: string) {
   }
 }
 
+/* ── optimistic market writes ───────────────────────────────────────── */
+
+/**
+ * The offers of a listing, highest first, compared exactly.
+ *
+ * `Number(b.amount) - Number(a.amount)` looked right and was not: amounts are
+ * nanoton counts, every real one is past 2^53, and two different bids
+ * therefore compared equal. The list then kept the server's order, which is
+ * not the order the "top bid" figures beside it claim.
+ */
+export function sortOffers(offers: any[]): any[] {
+  return (offers || []).slice().sort((a, b) => cmpAmount(b?.amount, a?.amount));
+}
+
+/** The account's own handle, for marking its optimistic offer row. */
+let myHandle = '';
+export function setMyHandle(handle: string) {
+  myHandle = String(handle || '').replace(/^@/, '');
+}
+
+/**
+ * Applies a bid to the cached listing before the server answers.
+ *
+ * A previous bid of ours is replaced, not added: the server escrows one
+ * amount per account per listing, so two rows for one bidder is a lie about
+ * both the count and the amount.
+ */
+function applyBid(id: number, amount: number | string | bigint, handle: string, ago: string) {
+  const cur = getListing(id);
+  if (!cur) return;
+  const offers = sortOffers(cur.offers).filter((o: any) => !o?.me);
+  const mine = { handle, amount, ago, me: true };
+  const all = sortOffers([...offers, mine]);
+  const top = all[0];
+  putListing(id, {
+    ...cur,
+    offers: all,
+    myBid: amount,
+    topBid: top.amount,
+    bidCount: all.length,
+  });
+}
+
+function applyWithdraw(id: number) {
+  const cur = getListing(id);
+  if (!cur) return;
+  const offers = sortOffers(cur.offers).filter((o: any) => !o?.me);
+  const top = offers[0];
+  putListing(id, {
+    ...cur,
+    offers,
+    myBid: 0,
+    topBid: top ? top.amount : 0,
+    bidCount: offers.length,
+  });
+}
+
+/**
+ * A bid: shown as the bidders' list's own row the instant it is placed.
+ *
+ * The rollback matters more than the optimistic half — a rejected bid (below
+ * the new top, wallet short) must not leave the page claiming the user leads
+ * an auction they never entered.
+ */
+export function bidListing(id: number, amount: number | string | bigint) {
+  const before = getListing(id);
+  const snapshot = before ? { ...before } : null;
+  applyBid(id, amount, myHandle, 'همین حالا');
+  writing.add(id);
+  return tracked('پیشنهاد در حال ثبت', async () => {
+    const r = await rpc<any>('bid', { id, amount });
+    // The write is over: the follow-up read below is allowed again, and the
+    // server's answer is authoritative for the offer rows (it knows the real
+    // ranking and the other bidders).
+    writing.delete(id);
+    if (r && r.id) putListing(id, sortListing(r));
+    else loadListing(id, true);
+    loadInventory(true);
+    return r;
+  }, () => {
+    if (snapshot) putListing(id, snapshot);
+  }).finally(() => {
+    writing.delete(id);
+  });
+}
+
+export function withdrawBid(id: number) {
+  const before = getListing(id);
+  const snapshot = before ? { ...before } : null;
+  applyWithdraw(id);
+  writing.add(id);
+  return tracked('پس گرفتن پیشنهاد', async () => {
+    const r = await rpc<any>('withdraw', { id });
+    writing.delete(id);
+    if (r && r.id) putListing(id, sortListing(r));
+    else loadListing(id, true);
+    loadInventory(true);
+    return r;
+  }, () => {
+    if (snapshot) putListing(id, snapshot);
+  }).finally(() => {
+    writing.delete(id);
+  });
+}
+
+export function buyListing(id: number) {
+  return tracked('خرید در حال انجام', async () => {
+    const r = await rpc<any>('buy', { id });
+    // The asset changes hands: both sides of the market are stale now.
+    dropCache('trade:market');
+    dropCache('trade:inventory');
+    loadMarket(true);
+    loadInventory(true);
+    return r;
+  });
+}
+
+export function acceptTopBid(id: number) {
+  return tracked('تسویه با بالاترین پیشنهاد', async () => {
+    const r = await rpc<any>('acceptBid', { id });
+    loadMarket(true);
+    loadInventory(true);
+    return r;
+  });
+}
+
+/** A listing answer with its offers in the one order the UI sorts by. */
+function sortListing(l: any): any {
+  if (!l || typeof l !== 'object') return l;
+  return { ...l, offers: sortOffers(l.offers) };
+}
+
 /* ── event wiring, once for the whole page ──────────────────────────── */
 
+/**
+ * Listings a market push should refresh: the ones with a screen open on them.
+ *
+ * `listings.keys()` was every listing this install had ever cached — dozens
+ * after a week of browsing — so one market push fired dozens of `marketListing`
+ * reads on the phone.
+ */
 function refreshAll() {
   loadMarket(true);
   loadInventory(true);
-  for (const id of listings.keys()) loadListing(id, true);
+  for (const id of openListings) {
+    if (!writing.has(id)) loadListing(id, true);
+  }
 }
 
 onMarketUpdate(refreshAll);
