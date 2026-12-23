@@ -591,8 +591,8 @@ public final class CatApi {
             try {
                 final JSONObject o = new JSONObject();
                 o.put("address", w.address != null ? w.address : "");
-                o.put("balance", w.balance);
-                o.put("held", w.held);
+                putNano(o, "balance", w.balance);
+                putNano(o, "held", w.held);
                 snapPut("wallet", o);
                 ok(cb, o);
             } catch (JSONException e) {
@@ -1782,6 +1782,21 @@ public final class CatApi {
         }
     }
 
+
+    /**
+     * A nanoton amount, as a decimal string.
+     *
+     * <p>Every one of these is past 2^53. Emitting them as a bare JSON number
+     * put them through the page's `JSON.parse`, which is a double: a wallet
+     * balance of 995555000000000000 arrived as ...000000000, and two bids one
+     * nanoton apart arrived as the same value, so the bidders list could not be
+     * ordered by the price beside it. The page reads them with BigInt
+     * (`nanoOf`), which needs the digits it actually sent.
+     */
+    private static void putNano(JSONObject o, String key, long value) throws JSONException {
+        o.put(key, Long.toString(value));
+    }
+
     private static JSONObject listingJson(TL_cat.TL_marketListing l) {
         try {
             final JSONObject o = new JSONObject();
@@ -1789,7 +1804,7 @@ public final class CatApi {
             o.put("handle", l.handle != null ? l.handle : "");
             o.put("kind", l.kind);
             o.put("state", l.state);
-            o.put("price", l.price);
+            putNano(o, "price", l.price);
             o.put("owner", l.owner != null ? l.owner : "");
             o.put("ownerId", l.owner_id);
             o.put("tier", l.tier);
@@ -1802,22 +1817,22 @@ public final class CatApi {
             for (TL_cat.TL_marketOffer of : l.offers) {
                 final JSONObject x = new JSONObject();
                 x.put("handle", of.handle != null ? of.handle : "");
-                x.put("amount", of.amount);
+                putNano(x, "amount", of.amount);
                 x.put("ago", of.ago != null ? of.ago : "");
                 x.put("me", of.me);
                 offers.put(x);
             }
             o.put("offers", offers);
-            o.put("myBid", l.my_bid);
+            putNano(o, "myBid", l.my_bid);
             o.put("saleMode", l.sale_mode);
             o.put("endsAt", l.ends_at);
-            o.put("topBid", l.top_bid);
+            putNano(o, "topBid", l.top_bid);
             o.put("bidCount", l.bid_count);
             o.put("feePercent", l.fee_percent);
             o.put("source", l.source != null ? l.source : "");
             o.put("originPeerId", l.origin_peer_id);
             o.put("originTitle", l.origin_title != null ? l.origin_title : "");
-            o.put("netAmount", l.net_amount);
+            putNano(o, "netAmount", l.net_amount);
             return o;
         } catch (JSONException e) {
             return new JSONObject();

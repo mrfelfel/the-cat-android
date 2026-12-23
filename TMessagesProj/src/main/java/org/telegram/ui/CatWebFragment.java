@@ -97,6 +97,11 @@ public class CatWebFragment extends BaseFragment
         static HashMap<String, byte[]> unpack(byte[] zip) {
             return PageAssets.unpack(zip);
         }
+
+        /** Swaps the serving map, dropping the per-file cache with it. */
+        static void install(HashMap<String, byte[]> files) {
+            PageAssets.install(files);
+        }
     }
 
     private static final class PageAssets {
@@ -248,6 +253,12 @@ public class CatWebFragment extends BaseFragment
     private View placeholder;
     private boolean pageReady;
     private final Runnable readyFallback = this::revealPage;
+    /**
+     * A bundle was installed while the first load was still running. Picked up
+     * in {@code onPageFinished}, not in the download callback: reloading a
+     * document that has not finished leaves the tab with no page behind it.
+     */
+    private boolean pendingInstallReload;
     /** Keyboard height currently subtracted from the page viewport. */
     private int imeBottom;
     private FrameLayout content;
@@ -687,14 +698,6 @@ public class CatWebFragment extends BaseFragment
         webView.setAlpha(0f);
         webView.setVisibility(View.INVISIBLE);
         webView.addJavascriptInterface(new Bridge(), "CatNative");
-        // Read the shell and scripts out of the APK before the renderer asks;
-        // getAssets() is a disk read and this keeps it off the load path.
-        org.telegram.messenger.Utilities.globalQueue.postRunnable(
-                () -> PageAssets.prime(ApplicationLoader.applicationContext));
-        // The same for a downloaded bundle: it is read off disk and shadowed
-        // over the APK assets, so the page the tab opens is the newest one the
-        // server offers, not necessarily the one in the APK.
-        CatPageBundle.loadInstalled(ApplicationLoader.applicationContext);
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(
@@ -744,6 +747,14 @@ public class CatWebFragment extends BaseFragment
                 pushPerfOverrides();
                 pushState();
                 pushAvatar();
+                // A bundle installed while this load was in flight is picked up
+                // now, on a document that is done: reloading mid-load is what
+                // left the tab on its placeholder with no page behind it.
+                if (pendingInstallReload) {
+                    pendingInstallReload = false;
+                    webView.loadUrl(PAGE + "?v=" + pageVersion() + "&b=" + System.currentTimeMillis());
+                    return;
+                }
                 AndroidUtilities.runOnUIThread(CatWebFragment.this::probePage, 3000);
             }
         });
@@ -758,19 +769,52 @@ public class CatWebFragment extends BaseFragment
             webView.clearCache(true);
             prefs.edit().putInt("cat_page_version", pageVersion).apply();
         }
-        webView.loadUrl(PAGE + "?v=" + pageVersion);
-        // Safety net for a page that cannot signal (old cached bundle, JS error):
-        // show the loaded page instead of leaving the tab on the placeholder.
-        AndroidUtilities.runOnUIThread(readyFallback, 8000);
-        // One update check per open. The manifest is small and the archive is
-        // only fetched when its digest differs, so this is cheap; an install
-        // reloads into the new bundle so a menu change is visible immediately.
-        CatPageBundle.refresh(ApplicationLoader.applicationContext, () -> {
-            if (webView != null) {
-                PageAssets.install(CatPageBundle.installed());
-                webView.loadUrl(PAGE + "?v=" + pageVersion() + "&b=" + System.currentTimeMillis());
+        // The installed bundle is read before the first load, never during it:
+        // its shell names a different script hash, and a swap halfway through
+        // parsing asks the renderer for a file the new bundle does not carry.
+        CatPageBundle.loadInstalled(ApplicationLoader.applicationContext, () -> {
+            if (webView == null) {
+                return;
             }
+            // A bundle that landed while this read was in flight is already
+            // what PageAssets will serve below, so this load IS the reload.
+            pendingInstallReload = false;
+            // Read the shell and scripts out of the APK (or the installed
+            // bundle) before the renderer asks; getAssets() is a disk read and
+            // this keeps it off the load path.
+            org.telegram.messenger.Utilities.globalQueue.postRunnable(
+                    () -> PageAssets.prime(ApplicationLoader.applicationContext));
+            webView.loadUrl(PAGE + "?v=" + pageVersion);
+            // Safety net for a page that cannot signal (old cached bundle, JS
+            // error): show the loaded page instead of leaving the placeholder.
+            AndroidUtilities.runOnUIThread(readyFallback, 8000);
         });
+        // One update check per open. The manifest is small and the archive is
+        // only fetched when its digest differs, so this is cheap.
+        CatPageBundle.refresh(ApplicationLoader.applicationContext, this::onBundleInstalled);
+    }
+
+    /**
+     * A new page bundle landed. Reload into it — but only from a document that
+     * has finished loading, and not while a reload is already pending.
+     *
+     * <p>The reload restarts the page at its current hash, so the route the
+     * user is on survives; what it does not survive is being interrupted, so
+     * the check ahead of the second reload is the whole point of this method
+     * being separate from the callback.
+     */
+    private void onBundleInstalled() {
+        if (webView == null || pendingInstallReload) {
+            return;
+        }
+        PageAssets.install(CatPageBundle.installed());
+        if (!pageReady) {
+            // The first load has not finished. onPageFinished picks this up,
+            // after the document it names is actually there.
+            pendingInstallReload = true;
+            return;
+        }
+        webView.loadUrl(PAGE + "?v=" + pageVersion() + "&b=" + System.currentTimeMillis());
     }
 
     /**
@@ -1036,8 +1080,12 @@ public class CatWebFragment extends BaseFragment
             // the first paint carries the balance instead of a placeholder.
             final JSONObject wallet = org.telegram.thecat.CatApi.cachedWallet();
             if (wallet != null) {
-                final long balance = wallet.optLong("balance", 0);
-                final long held = wallet.optLong("held", 0);
+                // As decimal strings, the form the page's BigInt reads: handed
+                // over as a JSON number these nanoton counts pass through the
+                // page's JSON.parse, which is a double, and the printed balance
+                // drifted from the wallet's own figure.
+                final String balance = wallet.optString("balance", "0");
+                final String held = wallet.optString("held", "0");
                 // The boot path reads walletBalance/walletHeld; the live
                 // CatApplyState path maps `held`.
                 json.put("walletBalance", balance);

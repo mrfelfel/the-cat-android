@@ -73,9 +73,38 @@ final class CatPageBundle {
      * Reads the installed bundle off disk, if there is one. This is what makes a
      * download survive a restart: the zip sits beside the APK assets, so it can
      * be read before the page loads.
+     *
+     * <p>{@code whenLoaded} runs on the UI thread once the read is over, whether
+     * or not anything was found. The caller waits for it before the first
+     * {@code loadUrl}: the installed page and the APK page name their scripts
+     * by different hashes, so a swap that lands while the renderer is parsing
+     * the shell leaves it asking for a script the bundle it just switched to
+     * does not have — a blank tab with a spinner, which clears only on the next
+     * open. That is the intermittent "sometimes nothing loads".
      */
-    static void loadInstalled(Context context) {
-        if (files != null || !loading.compareAndSet(false, true)) {
+    static void loadInstalled(Context context, Runnable whenLoaded) {
+        if (files != null) {
+            if (whenLoaded != null) {
+                AndroidUtilities.runOnUIThread(whenLoaded);
+            }
+            return;
+        }
+        if (!loading.compareAndSet(false, true)) {
+            // Another read is in flight. Wait for it rather than loading a page
+            // whose bundle is still being decided.
+            Utilities.globalQueue.postRunnable(() -> {
+                for (int i = 0; i < 200 && loading.get(); i++) {
+                    try {
+                        Thread.sleep(10);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                if (whenLoaded != null) {
+                    AndroidUtilities.runOnUIThread(whenLoaded);
+                }
+            });
             return;
         }
         Utilities.globalQueue.postRunnable(() -> {
@@ -86,6 +115,10 @@ final class CatPageBundle {
                     if (data != null) {
                         final HashMap<String, byte[]> unpacked = CatWebFragment.PageAssetsAccess.unpack(data);
                         if (unpacked != null) {
+                            // Install through the fragment's own switch so the
+                            // per-file cache that still holds the APK shell is
+                            // dropped in the same step.
+                            CatWebFragment.PageAssetsAccess.install(unpacked);
                             files = unpacked;
                         }
                     }
@@ -94,6 +127,9 @@ final class CatPageBundle {
                 FileLog.e(t);
             } finally {
                 loading.set(false);
+                if (whenLoaded != null) {
+                    AndroidUtilities.runOnUIThread(whenLoaded);
+                }
             }
         });
     }
